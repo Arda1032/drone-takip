@@ -1,0 +1,54 @@
+{
+  "dunya": {
+    "dunya_adi": "hareketli_inis"
+  },
+  "hedef_model": {
+    "hedef_model_adi": "hedef_kare_platform"
+  },
+  "baslangic": {
+    "baslangic_x": 5.0,
+    "baslangic_y": -5.0,
+    "baslangic_z": 0.1,
+    "baslangic_yaw_deg": 0.0
+  },
+  "hedef_hareket": {
+    "hiz_mps": 0.5,
+    "duz_mesafe_m": 20.0,
+    "yay_yaricap_m": 10.0,
+    "yay_acisi_deg": 90.0,
+    "sola_donus": true,
+    "sabit_sure_sn": 30.0,
+    "durduktan_sonra_bekleme_sn": 5.0
+  },
+  "zamanlama": {
+    "guncelleme_hz": 20.0,
+    "min_kabul_edilebilir_hz": 10.0,
+    "hz_pencere_suresi_sn": 1.0,
+    "maksimum_calisma_timeout_sn": 180.0,
+    "servis_timeout_ms": 200,
+    "maks_ardisik_basarisiz_adim": 5,
+    "on_dogrulama_deneme_sayisi": 10,
+    "on_dogrulama_bekleme_sn": 0.5
+  },
+  "iletisim": {
+    "iletisim_yontemi": "otomatik",
+    "gz_komutu": "gz",
+    "istek_tipi": "gz.msgs.Pose",
+    "yanit_tipi": "gz.msgs.Boolean",
+    "transport_modul_adaylari": ["gz.transport13", "gz.transport14", "gz.transport12"],
+    "msgs_modul_adaylari": ["gz.msgs10", "gz.msgs11", "gz.msgs9"],
+    "cli_subprocess_timeout_sn": 5.0
+  },
+  "kayit": {
+    "csv_dosyasi": "hedef_gercek.csv",
+    "csv_flush_aralik_adim": 10,
+    "csv_kolonlar": [
+      "timestamp_epoch", "elapsed_sn", "faz", "x", "y", "z",
+      "yaw_rad", "vx", "vy", "hiz_mps", "set_pose_sonuc"
+    ]
+  },
+  "log": {
+    "ilerleme_log_aralik_adim": 20,
+    "ondalik_hane": 3
+  }
+}
