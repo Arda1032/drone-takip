@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-goruntu.py - Aşama 2B: Gazebo kamera akışı, kırmızı kare tespiti (üçgen reddi), piksel->NED hata.
+goruntu.py - Aşama 3 (2B + irtifa-uyarlamalı alan filtresi): Gazebo kamera akışı, kırmızı kare tespiti (üçgen reddi), piksel->NED hata.
 Tüm sayısal değerler ayarlar.json "kamera" ve "goruntu" bölümlerinden parametre olarak gelir.
 Tüm fonksiyonlar bool veya (bool, veri) döner.
 """
@@ -94,11 +94,14 @@ def goruntu_ayar_dogrula(kamera_ayar, goruntu_ayar):
         if not (tam_sayi_mi(goruntu_ayar.get(ad)) and goruntu_ayar[ad] >= 0):
             return False, "goruntu." + ad + " eksik/hatalı (negatif olmayan tam sayı)"
     for ad in ("ret_rapor_min_alan_px", "min_alan_px", "maks_alan_px", "approx_epsilon_orani",
-               "min_solidity", "min_en_boy_orani", "maks_en_boy_orani", "min_extent", "debug_yazi_olcegi"):
+               "min_solidity", "min_en_boy_orani", "maks_en_boy_orani", "min_extent", "debug_yazi_olcegi",
+               "hedef_kenar_m", "dinamik_alan_alt_carpan", "dinamik_alan_ust_carpan"):
         if not (sayi_mi(goruntu_ayar.get(ad)) and goruntu_ayar[ad] > 0):
             return False, "goruntu." + ad + " eksik/hatalı (pozitif sayı)"
     if goruntu_ayar["maks_alan_px"] <= goruntu_ayar["min_alan_px"]:
         return False, "goruntu.maks_alan_px, min_alan_px değerinden büyük olmalı"
+    if goruntu_ayar["dinamik_alan_alt_carpan"] >= goruntu_ayar["dinamik_alan_ust_carpan"]:
+        return False, "goruntu.dinamik_alan_alt_carpan, dinamik_alan_ust_carpan değerinden küçük olmalı"
     if goruntu_ayar["maks_en_boy_orani"] < goruntu_ayar["min_en_boy_orani"]:
         return False, "goruntu.maks_en_boy_orani, min_en_boy_orani değerinden küçük olamaz"
     if goruntu_ayar["kare_kose_sayisi"] == goruntu_ayar["ucgen_kose_sayisi"]:
@@ -253,8 +256,8 @@ def en_guncel_kare_al(kamera_durumu, kamera_ayar):
 # --------------------------------------------------------------------------
 # Tespit
 # --------------------------------------------------------------------------
-def aday_degerlendir(kontur, alan, goruntu_ayar):
-    """Tek konturu geometrik kriterlerle değerlendirir. (True, {"gecerli": bool, "neden": str, ...})"""
+def aday_degerlendir(kontur, alan, goruntu_ayar, min_alan_px, maks_alan_px):
+    """Tek konturu geometrik kriterlerle (dinamik alan sınırlarıyla) değerlendirir."""
     bilgi = {"gecerli": False, "neden": "", "kose_sayisi": 0, "kutu": None}
     try:
         cevre = cv2.arcLength(kontur, True)
@@ -268,10 +271,10 @@ def aday_degerlendir(kontur, alan, goruntu_ayar):
             else:
                 bilgi["neden"] = "KOSE_SAYISI(" + str(kose) + ")"
             return True, bilgi
-        if alan < goruntu_ayar["min_alan_px"]:
+        if alan < min_alan_px:
             bilgi["neden"] = "ALAN_KUCUK(" + str(alan) + ")"
             return True, bilgi
-        if alan > goruntu_ayar["maks_alan_px"]:
+        if alan > maks_alan_px:
             bilgi["neden"] = "ALAN_BUYUK(" + str(alan) + ")"
             return True, bilgi
         if not cv2.isContourConvex(yaklasik):
@@ -310,9 +313,22 @@ def aday_degerlendir(kontur, alan, goruntu_ayar):
         return False, "ADAY_DEGERLENDIRME_HATASI: " + str(hata)
 
 
-def hedef_tespit_et(kare_bgr, goruntu_ayar):
+def hedef_tespit_et(kare_bgr, goruntu_ayar, irtifa_m, kamera_ayar):
     if kare_bgr is None or not hasattr(kare_bgr, "shape") or kare_bgr.size == 0:
         return False, "KARE_BOS_VEYA_GECERSIZ"
+    if not sayi_mi(irtifa_m):
+        return False, "GECERSIZ_GIRDI: irtifa_m"
+    etkili = irtifa_m - kamera_ayar["platform_yuksekligi_m"]
+    if etkili <= kamera_ayar["min_etkili_irtifa_m"]:
+        return False, "ETKILI_IRTIFA_YETERSIZ(h=" + str(etkili) + " m)"
+
+    beklenen_alan = ((kamera_ayar["fx"] * goruntu_ayar["hedef_kenar_m"] / etkili)
+                     * (kamera_ayar["fy"] * goruntu_ayar["hedef_kenar_m"] / etkili))
+    dinamik_min_alan = max(goruntu_ayar["min_alan_px"], beklenen_alan * goruntu_ayar["dinamik_alan_alt_carpan"])
+    dinamik_maks_alan = min(goruntu_ayar["maks_alan_px"], beklenen_alan * goruntu_ayar["dinamik_alan_ust_carpan"])
+    if dinamik_min_alan > dinamik_maks_alan:
+        return False, ("DINAMIK_ALAN_ARALIGI_GECERSIZ(min=" + str(dinamik_min_alan)
+                       + ", maks=" + str(dinamik_maks_alan) + ")")
     try:
         hsv = cv2.cvtColor(kare_bgr, cv2.COLOR_BGR2HSV)
         maske_1 = cv2.inRange(hsv, np.array(goruntu_ayar["hsv_alt_1"], dtype=np.uint8),
@@ -342,7 +358,7 @@ def hedef_tespit_et(kare_bgr, goruntu_ayar):
         if momentler["m00"] <= 0:
             continue
         merkez = (momentler["m10"] / momentler["m00"], momentler["m01"] / momentler["m00"])
-        ok, bilgi = aday_degerlendir(kontur, alan, goruntu_ayar)
+        ok, bilgi = aday_degerlendir(kontur, alan, goruntu_ayar, dinamik_min_alan, dinamik_maks_alan)
         if not ok:
             return False, bilgi
         if bilgi["gecerli"]:
@@ -355,11 +371,19 @@ def hedef_tespit_et(kare_bgr, goruntu_ayar):
     reddedilenler = reddedilenler[:goruntu_ayar["maks_reddedilen_sayisi"]]
 
     if len(gecerliler) == 0:
-        return True, {"bulundu": False, "reddedilenler": reddedilenler}
+        return True, {
+            "bulundu": False, "reddedilenler": reddedilenler,
+            "beklenen_alan_px": beklenen_alan, "dinamik_min_alan_px": dinamik_min_alan,
+            "dinamik_maks_alan_px": dinamik_maks_alan,
+        }
     en_iyi = max(gecerliler, key=lambda aday: aday["skor"])
-    return True, {"bulundu": True, "u": en_iyi["u"], "v": en_iyi["v"], "alan_px": en_iyi["alan_px"],
-                  "kose_sayisi": en_iyi["kose_sayisi"], "kutu": en_iyi["kutu"],
-                  "reddedilenler": reddedilenler}
+    return True, {
+        "bulundu": True, "u": en_iyi["u"], "v": en_iyi["v"], "alan_px": en_iyi["alan_px"],
+        "kose_sayisi": en_iyi["kose_sayisi"], "kutu": en_iyi["kutu"],
+        "reddedilenler": reddedilenler,
+        "beklenen_alan_px": beklenen_alan, "dinamik_min_alan_px": dinamik_min_alan,
+        "dinamik_maks_alan_px": dinamik_maks_alan,
+    }
 
 
 # --------------------------------------------------------------------------
@@ -390,12 +414,10 @@ def pikselden_ned_hataya(u, v, irtifa_m, attitude, kamera_ayar):
         pitch = 0.0
     yaw = attitude["yaw"] + math.radians(kamera_ayar["kamera_yaw_ofset_deg"])
 
-    # Gövde (ileri, sağ, aşağı) ışını: aşağı bakan kamerada görüntü üstü = ileri, sağı = sağ
     ileri = kamera_ayar["ileri_eksen_isareti"] * y_n
     sag = kamera_ayar["sag_eksen_isareti"] * x_n
     asagi = 1.0
 
-    # Rx(roll) -> Ry(pitch) -> Rz(yaw): gövde -> NED
     sag_1 = sag * math.cos(roll) - asagi * math.sin(roll)
     asagi_1 = sag * math.sin(roll) + asagi * math.cos(roll)
     ileri_2 = ileri * math.cos(pitch) + asagi_1 * math.sin(pitch)

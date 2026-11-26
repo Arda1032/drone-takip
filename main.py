@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
 """
-main.py - Aşama 2B: sabit hedefte (hiz_mps=0.0) kırmızı kareye hız komutuyla P-kontrol ortalama.
-Akış: bağlan -> kamera -> kalkış -> gimbal -> ortalama -> kısa durma -> güvenli RTL.
+main.py - Aşama 3: hareketli kırmızı kareyi 15 m'den yakala, feedforward + huni kontrolle 3 m'ye alçal ve takip et.
+Akış: bağlan -> kamera -> kalkış -> gimbal -> takip döngüsü -> kısa durma -> güvenli RTL.
 Herhangi bir adım False / istisna / Ctrl+C olursa finally içinde havadaysa guvenli_rtl() çağrılır.
+(Yere iniş ve hedef-kaybı tarama modu Aşama 4'tedir.)
 Kullanım: python3 main.py [--ayar ayarlar.json]
 """
 
@@ -14,6 +15,7 @@ import time
 
 import baglanti as b
 import goruntu as g
+import takip as t
 
 
 # --------------------------------------------------------------------------
@@ -29,97 +31,65 @@ def ayar_oku(yol):
         return False, "Ayar dosyası okunamadı/bozuk: " + str(hata)
     if not isinstance(veri, dict):
         return False, "Ayar dosyasının kökü JSON nesnesi olmalı"
-    for bolum in ("mavlink", "ucus", "kamera", "goruntu", "kontrol"):
+    for bolum in ("mavlink", "ucus", "kamera", "goruntu", "takip"):
         if not isinstance(veri.get(bolum), dict):
             return False, "ayarlar.json'da eksik bölüm: " + bolum
     return True, veri
 
 
-def kontrol_ayar_dogrula(kontrol_ayar, ucus_ayar):
-    pozitif = ["ortalama_irtifasi_m", "ortalama_timeout_sn", "kp_yatay", "kp_dikey", "ortalama_tolerans_m",
-               "ortalama_dogrulama_suresi_sn", "maks_kayip_suresi_sn", "kisa_durma_sure_sn"]
-    negatif_olmayan = ["gimbal_yerlesme_suresi_sn", "olu_bant_m"]
-    pozitif_tam = ["ortalama_maks_adim", "ilerleme_log_aralik_adim"]
-    for ad in pozitif:
-        if not (ad in kontrol_ayar and b.sayi_mi(kontrol_ayar[ad]) and kontrol_ayar[ad] > 0):
-            return False, "kontrol." + ad + " eksik/hatalı (pozitif sayı)"
-    for ad in negatif_olmayan:
-        if not (ad in kontrol_ayar and b.sayi_mi(kontrol_ayar[ad]) and kontrol_ayar[ad] >= 0):
-            return False, "kontrol." + ad + " eksik/hatalı (negatif olmayan sayı)"
-    for ad in pozitif_tam:
-        if not (ad in kontrol_ayar and b.tam_sayi_mi(kontrol_ayar[ad]) and kontrol_ayar[ad] > 0):
-            return False, "kontrol." + ad + " eksik/hatalı (pozitif tam sayı)"
-    if not (b.tam_sayi_mi(kontrol_ayar.get("ondalik_hane")) and kontrol_ayar["ondalik_hane"] >= 0):
-        return False, "kontrol.ondalik_hane eksik/hatalı (negatif olmayan tam sayı)"
-    if not b.sayi_mi(kontrol_ayar.get("gimbal_pitch_deg")):
-        return False, "kontrol.gimbal_pitch_deg eksik/hatalı (sayı)"
-    if not (isinstance(kontrol_ayar.get("debug_goruntu_dosyasi"), str) and len(kontrol_ayar["debug_goruntu_dosyasi"]) > 0):
-        return False, "kontrol.debug_goruntu_dosyasi eksik/hatalı (metin)"
-    if kontrol_ayar["olu_bant_m"] > kontrol_ayar["ortalama_tolerans_m"]:
-        return False, "kontrol.olu_bant_m, ortalama_tolerans_m değerini aşamaz (ortalama hiç tamamlanamaz)"
-    if kontrol_ayar["ortalama_timeout_sn"] <= kontrol_ayar["ortalama_dogrulama_suresi_sn"]:
-        return False, "kontrol.ortalama_timeout_sn, ortalama_dogrulama_suresi_sn değerinden büyük olmalı"
-    gereken_adim = kontrol_ayar["ortalama_dogrulama_suresi_sn"] * ucus_ayar["hiz_komut_hz"]
-    if kontrol_ayar["ortalama_maks_adim"] < gereken_adim:
-        return False, ("kontrol.ortalama_maks_adim (" + str(kontrol_ayar["ortalama_maks_adim"])
-                       + ") doğrulama süresi için gereken adımdan az (" + str(gereken_adim) + ")")
-    return True, "KONTROL_AYARLARI_GECERLI"
-
-
 # --------------------------------------------------------------------------
-# Algı ve kontrol adımları
+# Algı adımı
 # --------------------------------------------------------------------------
 def algi_adimi(baglanti, kamera_durumu, kamera_ayar, goruntu_ayar, mav_ayar):
-    """Taze telemetri + taze kare + tespit. Veri eksikse (True, {"hazir": False, "neden": ...})."""
+    """Taze telemetri + taze kare + irtifa-uyarlamalı tespit. Veri eksikse (True, {"hazir": False, ...})."""
     ok, telem = b.telemetri_guncelle(baglanti, mav_ayar)
     if not ok:
         return True, {"hazir": False, "neden": "TELEMETRI: " + str(telem)}
     ok, kare = g.en_guncel_kare_al(kamera_durumu, kamera_ayar)
     if not ok:
         return True, {"hazir": False, "neden": "KAMERA: " + str(kare)}
-    ok, tespit = g.hedef_tespit_et(kare["kare"], goruntu_ayar)
+    ok, tespit = g.hedef_tespit_et(kare["kare"], goruntu_ayar, telem["irtifa_m"], kamera_ayar)
     if not ok:
         return False, "TESPIT_HATASI: " + str(tespit)
     return True, {"hazir": True, "neden": "", "telem": telem, "kare": kare["kare"], "kare_no": kare["kare_no"],
-                  "tespit": tespit}
+                  "kare_zaman": kare["zaman"], "tespit": tespit}
 
 
-def hiz_hesapla(tespit, telem, kontrol_ayar, kamera_ayar):
-    ok, hata = g.pikselden_ned_hataya(tespit["u"], tespit["v"], telem["irtifa_m"], telem["attitude"], kamera_ayar)
-    if not ok:
-        return False, "PIKSEL_NED_HATASI: " + str(hata)
-    if hata["yatay_mesafe_m"] <= kontrol_ayar["olu_bant_m"]:
-        vn = 0.0
-        ve = 0.0
-    else:
-        vn = kontrol_ayar["kp_yatay"] * hata["hata_n_m"]
-        ve = kontrol_ayar["kp_yatay"] * hata["hata_e_m"]
-    # NED'de +z aşağı: irtifa hedefin üstündeyse vd > 0 (alçal)
-    vd = kontrol_ayar["kp_dikey"] * (telem["irtifa_m"] - kontrol_ayar["ortalama_irtifasi_m"])
-    return True, {"vn": vn, "ve": ve, "vd": vd, "yatay_hata_m": hata["yatay_mesafe_m"]}
-
-
-def ortalama_dongusu(baglanti, kamera_durumu, kontrol_ayar, kamera_ayar, goruntu_ayar, ucus_ayar, mav_ayar):
+# --------------------------------------------------------------------------
+# Takip döngüsü
+# --------------------------------------------------------------------------
+def takip_dongusu(baglanti, kamera_durumu, takip_ayar, kamera_ayar, goruntu_ayar, ucus_ayar, mav_ayar):
     adim_suresi = 1.0 / ucus_ayar["hiz_komut_hz"]
-    ondalik = kontrol_ayar["ondalik_hane"]
+    ondalik = takip_ayar["ondalik_hane"]
+    esik_irtifa = takip_ayar["takip_irtifasi_m"] + takip_ayar["irtifa_bant_m"]
     baslangic = time.monotonic()
     hedef_zaman = baslangic
     onceki = None
     araliklar = []
     adim = 0
     tespit_sayisi = 0
-    ret_sayisi = 0
     ucgen_ret_sayisi = 0
     kayip_baslangic = None
-    tolerans_baslangic = None
-    son_yatay = None
-    debug_seviye = 0  # 0: yok, 1: sadece ret veya sadece kare, 2: kare + ucgen birlikte
+    dogrulama_baslangic = None
+    son_kare_no = None
+    son_kestirim = None
+    min_irtifa = None
+    alcak_toplam = 0.0
+    alcak_adet = 0
+    alcak_maks = 0.0
+    yuksek_kare_kaydedildi = False
+    yuksek_tam_kaydedildi = False
+    alcak_kaydedildi = False
     debug_ok = True
     basarili = False
 
-    while time.monotonic() - baslangic < kontrol_ayar["ortalama_timeout_sn"]:
-        if adim >= kontrol_ayar["ortalama_maks_adim"]:
-            return False, "ORTALAMA_MAKS_ADIM_ASILDI"
+    ok, kestirici = t.kestirici_olustur()
+    if not ok:
+        return False, "KESTIRICI_OLUSTURULAMADI: " + str(kestirici)
+
+    while time.monotonic() - baslangic < takip_ayar["takip_timeout_sn"]:
+        if adim >= takip_ayar["takip_maks_adim"]:
+            return False, "TAKIP_MAKS_ADIM_ASILDI"
         simdi = time.monotonic()
         if onceki is not None:
             araliklar.append(simdi - onceki)
@@ -129,50 +99,79 @@ def ortalama_dongusu(baglanti, kamera_durumu, kontrol_ayar, kamera_ayar, goruntu
         if not ok:
             return False, str(algi)
 
-        hiz = None
+        komut = None
+        alcakta = False
+        irtifa = None
         neden = algi["neden"]
         if algi["hazir"]:
             tespit = algi["tespit"]
-            ret_sayisi += len(tespit["reddedilenler"])
-            kare_ucgen_sayisi = sum(1 for r in tespit["reddedilenler"] if r["neden"].startswith("UCGEN"))
-            ucgen_ret_sayisi += kare_ucgen_sayisi
+            telem = algi["telem"]
+            irtifa = telem["irtifa_m"]
+            alcakta = irtifa <= esik_irtifa
+            if min_irtifa is None or irtifa < min_irtifa:
+                min_irtifa = irtifa
+            ucgen_var = any(r["neden"].startswith("UCGEN") for r in tespit["reddedilenler"])
+            ucgen_ret_sayisi += sum(1 for r in tespit["reddedilenler"] if r["neden"].startswith("UCGEN"))
 
-            yeni_seviye = 0
-            if tespit["bulundu"] and kare_ucgen_sayisi > 0:
-                yeni_seviye = 2
-            elif tespit["bulundu"] or len(tespit["reddedilenler"]) > 0:
-                yeni_seviye = 1
-            if yeni_seviye > debug_seviye:
+            if tespit["bulundu"] and not alcakta:
+                if ucgen_var and not yuksek_tam_kaydedildi:
+                    ok, mesaj = g.debug_goruntu_kaydet(
+                        algi["kare"], tespit, takip_ayar["debug_yuksek_dosyasi"], goruntu_ayar)
+                    yuksek_kare_kaydedildi = True
+                    yuksek_tam_kaydedildi = True
+                    debug_ok = debug_ok and ok
+                    print("[DEBUG-YUKSEK] " + str(ok) + " | " + mesaj)
+                elif not yuksek_kare_kaydedildi:
+                    ok, mesaj = g.debug_goruntu_kaydet(
+                        algi["kare"], tespit, takip_ayar["debug_yuksek_dosyasi"], goruntu_ayar)
+                    yuksek_kare_kaydedildi = True
+                    debug_ok = debug_ok and ok
+                    print("[DEBUG-YUKSEK] " + str(ok) + " | " + mesaj)
+            if tespit["bulundu"] and alcakta and not alcak_kaydedildi:
                 ok, mesaj = g.debug_goruntu_kaydet(
-                    algi["kare"], tespit, kontrol_ayar["debug_goruntu_dosyasi"], goruntu_ayar)
-                debug_seviye = yeni_seviye
-                debug_ok = ok
-                print("[DEBUG] " + str(ok) + " | " + mesaj)
+                    algi["kare"], tespit, takip_ayar["debug_alcak_dosyasi"], goruntu_ayar)
+                alcak_kaydedildi = True
+                debug_ok = debug_ok and ok
+                print("[DEBUG-ALCAK] " + str(ok) + " | " + mesaj)
 
             if tespit["bulundu"]:
-                ok, hiz = hiz_hesapla(tespit, algi["telem"], kontrol_ayar, kamera_ayar)
+                ok, hata = g.pikselden_ned_hataya(tespit["u"], tespit["v"], irtifa, telem["attitude"], kamera_ayar)
                 if not ok:
-                    return False, str(hiz)
+                    return False, "PIKSEL_NED_HATASI: " + str(hata)
+                if algi["kare_no"] != son_kare_no:
+                    olcum_n = telem["ned"]["x"] + hata["hata_n_m"]
+                    olcum_e = telem["ned"]["y"] + hata["hata_e_m"]
+                    ok, kestirim = t.kestirici_guncelle(kestirici, olcum_n, olcum_e, algi["kare_zaman"], takip_ayar)
+                    if not ok:
+                        return False, "KESTIRICI_HATASI: " + str(kestirim)
+                    son_kestirim = kestirim
+                    son_kare_no = algi["kare_no"]
+                ok, komut = t.takip_hizi_hesapla(hata, son_kestirim, telem, takip_ayar)
+                if not ok:
+                    return False, "TAKIP_HIZI_HATASI: " + str(komut)
             else:
                 neden = "KARE_BULUNAMADI(reddedilen=" + str(len(tespit["reddedilenler"])) + ")"
 
-        if hiz is not None:
+        if komut is not None:
             kayip_baslangic = None
             tespit_sayisi += 1
-            son_yatay = hiz["yatay_hata_m"]
-            vn, ve, vd = hiz["vn"], hiz["ve"], hiz["vd"]
-            if son_yatay <= kontrol_ayar["ortalama_tolerans_m"]:
-                if tolerans_baslangic is None:
-                    tolerans_baslangic = simdi
-                if simdi - tolerans_baslangic >= kontrol_ayar["ortalama_dogrulama_suresi_sn"]:
+            vn, ve, vd = komut["vn"], komut["ve"], komut["vd"]
+            if alcakta:
+                alcak_toplam += komut["yatay_hata_m"]
+                alcak_adet += 1
+                alcak_maks = max(alcak_maks, komut["yatay_hata_m"])
+            if alcakta and komut["yatay_hata_m"] <= takip_ayar["takip_yatay_tolerans_m"]:
+                if dogrulama_baslangic is None:
+                    dogrulama_baslangic = simdi
+                if simdi - dogrulama_baslangic >= takip_ayar["takip_dogrulama_suresi_sn"]:
                     basarili = True
             else:
-                tolerans_baslangic = None
+                dogrulama_baslangic = None
         else:
-            tolerans_baslangic = None
+            dogrulama_baslangic = None
             if kayip_baslangic is None:
                 kayip_baslangic = simdi
-            if simdi - kayip_baslangic > kontrol_ayar["maks_kayip_suresi_sn"]:
+            if simdi - kayip_baslangic > takip_ayar["maks_kayip_suresi_sn"]:
                 return False, "HEDEF_KAYBOLDU(" + neden + ")"
             vn, ve, vd = 0.0, 0.0, 0.0
 
@@ -180,13 +179,18 @@ def ortalama_dongusu(baglanti, kamera_durumu, kontrol_ayar, kamera_ayar, goruntu
         if not ok:
             return False, "HIZ_KOMUTU_HATASI: " + str(uygulanan)
 
-        if adim % kontrol_ayar["ilerleme_log_aralik_adim"] == 0:
-            durum_metni = "HEDEF" if hiz is not None else "KAYIP(" + neden + ")"
-            yatay_metni = "-" if son_yatay is None else str(round(son_yatay, ondalik))
+        if adim % takip_ayar["ilerleme_log_aralik_adim"] == 0:
             vn_u, ve_u, vd_u = uygulanan
-            print("[ADIM " + str(adim) + "] " + durum_metni + " yatay_hata=" + yatay_metni
-                  + " m vn=" + str(round(vn_u, ondalik)) + " ve=" + str(round(ve_u, ondalik))
-                  + " vd=" + str(round(vd_u, ondalik)))
+            if komut is not None:
+                durum_metni = ("HEDEF h=" + str(round(irtifa, ondalik))
+                               + " yatay_hata=" + str(round(komut["yatay_hata_m"], ondalik))
+                               + (" ALCALIYOR" if komut["alcaliyor"] else " ALCALMA_YOK")
+                               + " hedef_hiz=" + str(round(son_kestirim["hedef_hiz_mps"], ondalik))
+                               + (" FF" if son_kestirim["ff_hazir"] else " FF_YOK"))
+            else:
+                durum_metni = "KAYIP(" + neden + ")"
+            print("[ADIM " + str(adim) + "] " + durum_metni + " vn=" + str(round(vn_u, ondalik))
+                  + " ve=" + str(round(ve_u, ondalik)) + " vd=" + str(round(vd_u, ondalik)))
         adim += 1
 
         if basarili:
@@ -200,51 +204,56 @@ def ortalama_dongusu(baglanti, kamera_durumu, kontrol_ayar, kamera_ayar, goruntu
 
     sure = time.monotonic() - baslangic
     if not basarili:
-        return False, ("ORTALAMA_TIMEOUT(son_yatay_hata=" + str(son_yatay) + ", tespit=" + str(tespit_sayisi) + ")")
+        return False, ("TAKIP_TIMEOUT(min_irtifa=" + str(min_irtifa) + ", tespit=" + str(tespit_sayisi) + ")")
     if len(araliklar) == 0 or sum(araliklar) <= 0:
         return False, "HZ_OLCULEMEDI"
     ortalama_hz = len(araliklar) / sum(araliklar)
     if ortalama_hz < ucus_ayar["min_hiz_komut_hz"]:
         return False, ("HIZ_KOMUT_HZ_YETERSIZ: ortalama=" + str(ortalama_hz) + " Hz < min="
                        + str(ucus_ayar["min_hiz_komut_hz"]) + " Hz")
-    if debug_seviye == 0 or not debug_ok:
+    if not (yuksek_kare_kaydedildi and alcak_kaydedildi and debug_ok):
         return False, "DEBUG_GORUNTUSU_KAYDEDILEMEDI (görev çıktısı doğrulanamadı)"
-    return True, {"ortalama_hz": ortalama_hz, "son_yatay_hata_m": son_yatay, "tespit_sayisi": tespit_sayisi,
-                  "reddedilen_aday_gozlemi": ret_sayisi, "ucgen_ret_gozlemi": ucgen_ret_sayisi,
-                  "sure_sn": sure, "adim": adim}
+    if alcak_adet == 0 or son_kestirim is None:
+        return False, "ALCAK_IRTIFA_METRIGI_YOK"
+    return True, {"ortalama_hz": ortalama_hz, "alcak_ort_hata_m": alcak_toplam / alcak_adet,
+                  "alcak_maks_hata_m": alcak_maks, "son_hedef_hizi_mps": son_kestirim["hedef_hiz_mps"],
+                  "tespit_sayisi": tespit_sayisi, "ucgen_ret_gozlemi": ucgen_ret_sayisi,
+                  "min_irtifa_m": min_irtifa, "sure_sn": sure, "adim": adim}
 
 
 # --------------------------------------------------------------------------
 # Görev akışı
 # --------------------------------------------------------------------------
-def gorev_adimlari(baglanti, kamera_durumu, mav, ucus, kamera, goruntu, kontrol, durum):
+def gorev_adimlari(baglanti, kamera_durumu, mav, ucus, kamera, goruntu, takip_ayar, durum):
     durum["ucus_basladi"] = True
 
-    ok, mesaj = b.kalkis_yap(baglanti, kontrol["ortalama_irtifasi_m"], ucus, mav)
+    ok, mesaj = b.kalkis_yap(baglanti, takip_ayar["baslangic_irtifasi_m"], ucus, mav)
     print("[KALKIS] " + str(ok) + " | " + str(mesaj))
     if not ok:
         return False
 
-    ok, mesaj = b.gimbal_egim_ayarla(baglanti, kontrol["gimbal_pitch_deg"], mav)
+    ok, mesaj = b.gimbal_egim_ayarla(baglanti, takip_ayar["gimbal_pitch_deg"], mav)
     print("[GIMBAL] " + str(ok) + " | " + str(mesaj))
     if not ok:
         return False
-    time.sleep(kontrol["gimbal_yerlesme_suresi_sn"])
+    time.sleep(takip_ayar["gimbal_yerlesme_suresi_sn"])
 
-    ok, sonuc = ortalama_dongusu(baglanti, kamera_durumu, kontrol, kamera, goruntu, ucus, mav)
+    ok, sonuc = takip_dongusu(baglanti, kamera_durumu, takip_ayar, kamera, goruntu, ucus, mav)
     if not ok:
-        print("[ORTALAMA] False | " + str(sonuc))
+        print("[TAKIP] False | " + str(sonuc))
         return False
-    ondalik = kontrol["ondalik_hane"]
-    print("[ORTALAMA] True | ORTALAMA TAMAMLANDI")
-    print("  Ortalama komut Hz        : " + str(round(sonuc["ortalama_hz"], ondalik)))
-    print("  Son yatay hata (m)       : " + str(round(sonuc["son_yatay_hata_m"], ondalik)))
-    print("  Tespit sayısı (adım)     : " + str(sonuc["tespit_sayisi"]))
-    print("  Reddedilen aday gözlemi  : " + str(sonuc["reddedilen_aday_gozlemi"])
-          + " (üçgen: " + str(sonuc["ucgen_ret_gozlemi"]) + ")")
-    print("  Süre (sn) / adım         : " + str(round(sonuc["sure_sn"], ondalik)) + " / " + str(sonuc["adim"]))
+    ondalik = takip_ayar["ondalik_hane"]
+    print("[TAKIP] True | TAKIP DOGRULANDI")
+    print("  Ortalama komut Hz          : " + str(round(sonuc["ortalama_hz"], ondalik)))
+    print("  Alçakta ort/maks yatay hata: " + str(round(sonuc["alcak_ort_hata_m"], ondalik)) + " / "
+          + str(round(sonuc["alcak_maks_hata_m"], ondalik)) + " m")
+    print("  Son kestirilen hedef hızı  : " + str(round(sonuc["son_hedef_hizi_mps"], ondalik)) + " m/s")
+    print("  Tespit adımı               : " + str(sonuc["tespit_sayisi"]))
+    print("  Reddedilen üçgen gözlemi   : " + str(sonuc["ucgen_ret_gozlemi"]))
+    print("  Minimum irtifa             : " + str(round(sonuc["min_irtifa_m"], ondalik)) + " m")
+    print("  Süre (sn) / adım           : " + str(round(sonuc["sure_sn"], ondalik)) + " / " + str(sonuc["adim"]))
 
-    ok, sonuc = b.hiz_komutu_sureli_uygula(baglanti, 0.0, 0.0, 0.0, kontrol["kisa_durma_sure_sn"], ucus, mav)
+    ok, sonuc = b.hiz_komutu_sureli_uygula(baglanti, 0.0, 0.0, 0.0, takip_ayar["kisa_durma_sure_sn"], ucus, mav)
     print("[DURMA] " + str(ok) + " | " + str(sonuc))
     if not ok:
         return False
@@ -257,7 +266,7 @@ def gorev_adimlari(baglanti, kamera_durumu, mav, ucus, kamera, goruntu, kontrol,
     return True
 
 
-def gorev_calistir(mav, ucus, kamera, goruntu, kontrol):
+def gorev_calistir(mav, ucus, kamera, goruntu, takip_ayar):
     ok, baglanti = b.mavlink_baglan(mav)
     if not ok:
         print("[HATA] MAVLink bağlantısı kurulamadı: " + str(baglanti))
@@ -275,7 +284,7 @@ def gorev_calistir(mav, ucus, kamera, goruntu, kontrol):
     durum = {"ucus_basladi": False, "rtl_tamam": False}
     sonuc = False
     try:
-        sonuc = gorev_adimlari(baglanti, kamera_durumu, mav, ucus, kamera, goruntu, kontrol, durum)
+        sonuc = gorev_adimlari(baglanti, kamera_durumu, mav, ucus, kamera, goruntu, takip_ayar, durum)
     except KeyboardInterrupt:
         print("[UYARI] Ctrl+C: güvenli RTL'ye geçiliyor")
         sonuc = False
@@ -299,7 +308,7 @@ def gorev_calistir(mav, ucus, kamera, goruntu, kontrol):
 
 
 def main():
-    ayristirici = argparse.ArgumentParser(description="Aşama 2B: kırmızı kareye hız komutuyla ortalama")
+    ayristirici = argparse.ArgumentParser(description="Aşama 3: hareketli hedef takibi ve kademeli alçalma")
     ayristirici.add_argument(
         "--ayar", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "ayarlar.json"))
     argumanlar = ayristirici.parse_args()
@@ -308,8 +317,8 @@ def main():
     if not ok:
         print("[HATA] " + str(veri))
         return False
-    mav, ucus, kamera, goruntu, kontrol = (veri["mavlink"], veri["ucus"], veri["kamera"],
-                                           veri["goruntu"], veri["kontrol"])
+    mav, ucus, kamera, goruntu, takip_ayar = (veri["mavlink"], veri["ucus"], veri["kamera"],
+                                              veri["goruntu"], veri["takip"])
 
     ok, mesaj = b.ayar_dogrula(mav, ucus)
     if not ok:
@@ -319,12 +328,12 @@ def main():
     if not ok:
         print("[HATA] " + mesaj)
         return False
-    ok, mesaj = kontrol_ayar_dogrula(kontrol, ucus)
+    ok, mesaj = t.takip_ayar_dogrula(takip_ayar, ucus)
     if not ok:
         print("[HATA] " + mesaj)
         return False
 
-    sonuc = gorev_calistir(mav, ucus, kamera, goruntu, kontrol)
+    sonuc = gorev_calistir(mav, ucus, kamera, goruntu, takip_ayar)
     print("GÖREV SONUCU: " + ("BAŞARILI" if sonuc else "BAŞARISIZ"))
     return sonuc
 
