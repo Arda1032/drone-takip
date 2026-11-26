@@ -107,5 +107,83 @@
     "test_vd_mps": 0.0,
     "test_hiz_sure_sn": 2.0,
     "test_durma_sure_sn": 2.0
+  },
+  "kamera": {
+    "topic": "/world/hareketli_inis/model/iris_with_gimbal/model/gimbal/link/pitch_link/sensor/camera/image",
+    "genislik_px": 640,
+    "yukseklik_px": 480,
+    "cx": 320.0,
+    "cy": 240.0,
+    "fx": 205.469627,
+    "fy": 205.469656,
+    "transport_modul_adaylari": [
+      "gz.transport13",
+      "gz.transport14",
+      "gz.transport12"
+    ],
+    "msgs_modul_adaylari": [
+      "gz.msgs10",
+      "gz.msgs11",
+      "gz.msgs9"
+    ],
+    "kare_formatlari": {
+      "RGB_INT8": { "kanal": 3, "donusum": "COLOR_RGB2BGR" },
+      "RGBA_INT8": { "kanal": 4, "donusum": "COLOR_RGBA2BGR" },
+      "BGR_INT8": { "kanal": 3, "donusum": "KOPYA" }
+    },
+    "ilk_kare_timeout_sn": 10.0,
+    "maks_kare_yasi_sn": 0.5,
+    "bekleme_poll_sn": 0.05,
+    "platform_yuksekligi_m": 0.12,
+    "min_etkili_irtifa_m": 1.0,
+    "ileri_eksen_isareti": -1.0,
+    "sag_eksen_isareti": 1.0,
+    "roll_pitch_telafi_aktif": false,
+    "kamera_yaw_ofset_deg": 0.0
+  },
+  "goruntu": {
+    "hsv_alt_1": [0, 120, 70],
+    "hsv_ust_1": [10, 255, 255],
+    "hsv_alt_2": [170, 120, 70],
+    "hsv_ust_2": [180, 255, 255],
+    "morfoloji_cekirdek_px": 3,
+    "morfoloji_acma_iterasyon": 1,
+    "morfoloji_kapama_iterasyon": 2,
+    "ret_rapor_min_alan_px": 40.0,
+    "maks_reddedilen_sayisi": 10,
+    "min_alan_px": 250.0,
+    "maks_alan_px": 4000.0,
+    "approx_epsilon_orani": 0.04,
+    "kare_kose_sayisi": 4,
+    "ucgen_kose_sayisi": 3,
+    "min_solidity": 0.85,
+    "min_en_boy_orani": 0.7,
+    "maks_en_boy_orani": 1.4,
+    "min_extent": 0.75,
+    "debug_renk_kabul_bgr": [0, 255, 0],
+    "debug_renk_ucgen_bgr": [0, 255, 255],
+    "debug_renk_diger_bgr": [255, 0, 0],
+    "debug_cizgi_kalinlik_px": 2,
+    "debug_capraz_boyut_px": 12,
+    "debug_yazi_olcegi": 0.4,
+    "debug_yazi_kalinlik_px": 1,
+    "debug_yazi_ofset_px": 6
+  },
+  "kontrol": {
+    "ortalama_irtifasi_m": 15.0,
+    "gimbal_pitch_deg": -90.0,
+    "gimbal_yerlesme_suresi_sn": 2.0,
+    "ortalama_timeout_sn": 90.0,
+    "ortalama_maks_adim": 3000,
+    "kp_yatay": 0.4,
+    "kp_dikey": 0.5,
+    "olu_bant_m": 0.15,
+    "ortalama_tolerans_m": 0.35,
+    "ortalama_dogrulama_suresi_sn": 2.0,
+    "maks_kayip_suresi_sn": 3.0,
+    "kisa_durma_sure_sn": 1.5,
+    "debug_goruntu_dosyasi": "debug_tespit.png",
+    "ilerleme_log_aralik_adim": 20,
+    "ondalik_hane": 3
   }
 }
