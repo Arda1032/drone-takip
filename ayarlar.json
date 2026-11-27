@@ -235,5 +235,72 @@
     "kayip_test_sure_sn": 1.5,
     "ilerleme_log_aralik_adim": 40,
     "ondalik_hane": 3
+  },
+  "gorev_kaydi": {
+    "csv_dosyasi": "gorev_kaydi.csv",
+    "csv_flush_aralik_adim": 20,
+    "ondalik_hane": 3,
+    "csv_kolonlar": [
+      "timestamp_epoch", "elapsed_sn", "adim", "durum", "irtifa_m",
+      "drone_n", "drone_e", "drone_vn", "drone_ve", "drone_vd",
+      "tespit_var", "kamera_hata_n", "kamera_hata_e", "kamera_yatay_hata_m",
+      "kestirim_n", "kestirim_e", "kestirim_vn", "kestirim_ve", "kestirim_hiz_mps",
+      "komut_vn", "komut_ve", "komut_vd", "ucgen_ret_sayisi", "olay"
+    ]
+  },
+  "analiz": {
+    "hedef_kolonlari": {
+      "zaman": "timestamp_epoch", "faz": "faz", "yaw": "yaw_rad",
+      "enu_n": "y", "enu_e": "x", "enu_vn": "vy", "enu_ve": "vx", "hiz": "hiz_mps"
+    },
+    "gorev_kolonlari": {
+      "zaman": "timestamp_epoch", "elapsed": "elapsed_sn", "adim": "adim", "durum": "durum",
+      "irtifa": "irtifa_m", "drone_n": "drone_n", "drone_e": "drone_e",
+      "drone_vn": "drone_vn", "drone_ve": "drone_ve", "drone_vd": "drone_vd",
+      "tespit_var": "tespit_var", "kam_n": "kamera_hata_n", "kam_e": "kamera_hata_e",
+      "kam_yatay": "kamera_yatay_hata_m", "kest_n": "kestirim_n", "kest_e": "kestirim_e",
+      "kest_vn": "kestirim_vn", "kest_ve": "kestirim_ve", "kest_hiz": "kestirim_hiz_mps",
+      "komut_vn": "komut_vn", "komut_ve": "komut_ve", "komut_vd": "komut_vd",
+      "ucgen": "ucgen_ret_sayisi", "olay": "olay"
+    },
+    "enu_n_isaret": 1.0,
+    "enu_e_isaret": 1.0,
+    "inis_platform_yaw_kullan": true,
+    "uzatma_fazlari": ["DURDU", "SABIT"],
+    "takip_durum_adi": "TAKIP",
+    "inis_olay_adi": "INIS_DISARM",
+    "son_durdu_uzatma_sn": 120.0,
+    "maks_esleme_bosluk_sn": 5.0,
+    "maks_inis_hatasi_m": 0.5,
+    "yuzde_carpani": 100.0,
+    "yarim_bolen": 2.0,
+    "ondalik_hane": 3,
+    "ozet_json_dosyasi": "gorev_ozet.json",
+    "grafik_yorunge_dosyasi": "grafik_yorunge_2d.png",
+    "grafik_hata_dosyasi": "grafik_hata_ve_irtifa.png",
+    "grafik_hiz_dosyasi": "grafik_hiz_ve_kestirim.png",
+    "grafik_dpi": 130,
+    "yorunge_figsize": [7.5, 7.5],
+    "hata_figsize": [10.0, 8.0],
+    "hiz_figsize": [10.0, 8.0],
+    "cizgi_kalinlik": 1.8,
+    "ince_cizgi_kalinlik": 1.0,
+    "nokta_boyutu": 70.0,
+    "yazi_boyutu": 9.0,
+    "grid_alfa": 0.35,
+    "dikey_cizgi_alfa": 0.6,
+    "kare_alfa": 0.25,
+    "esik_cizgi_stili": "--",
+    "dikey_cizgi_stili": ":",
+    "komut_cizgi_stili": "--",
+    "renk_platform": "tab:red",
+    "renk_drone": "tab:blue",
+    "renk_kamera": "tab:orange",
+    "renk_kestirim": "tab:green",
+    "renk_esik": "gray",
+    "renk_inis": "black",
+    "renk_baslangic": "tab:green",
+    "renk_vn": "tab:blue",
+    "renk_ve": "tab:orange"
   }
 }

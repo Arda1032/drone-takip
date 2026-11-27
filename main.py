@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-main.py - Aşama 4: tam otonom görev.
+main.py - Aşama 5: tam otonom görev + gorev_kaydi.csv kaydı.
 Akış: bağlan -> kamera -> kalkış -> gimbal -> durum makinesi (TAKIP / KAYIP_KURTARMA / SON_ORTALAMA / INIS)
       -> platforma kontrollü iniş (LAND) + disarm doğrulaması.
 Kontrollü iniş doğrulanmadan görev biterse (hata / istisna / Ctrl+C) finally içinde guvenli_rtl() çağrılır.
@@ -8,6 +8,7 @@ Kullanım: python3 main.py [--ayar ayarlar.json]
 """
 
 import argparse
+import csv
 import json
 import os
 import sys
@@ -32,10 +33,125 @@ def ayar_oku(yol):
         return False, "Ayar dosyası okunamadı/bozuk: " + str(hata)
     if not isinstance(veri, dict):
         return False, "Ayar dosyasının kökü JSON nesnesi olmalı"
-    for bolum in ("mavlink", "ucus", "kamera", "goruntu", "takip", "inis_gorevi"):
+    for bolum in ("mavlink", "ucus", "kamera", "goruntu", "takip", "inis_gorevi", "gorev_kaydi"):
         if not isinstance(veri.get(bolum), dict):
             return False, "ayarlar.json'da eksik bölüm: " + bolum
     return True, veri
+
+
+# --------------------------------------------------------------------------
+# Görev kaydı (gorev_kaydi.csv)
+# --------------------------------------------------------------------------
+def gorev_kaydi_ayar_dogrula(kayit_ayar):
+    if not isinstance(kayit_ayar, dict):
+        return False, "'gorev_kaydi' bölümü JSON nesnesi olmalı"
+    if not (isinstance(kayit_ayar.get("csv_dosyasi"), str) and len(kayit_ayar["csv_dosyasi"]) > 0):
+        return False, "gorev_kaydi.csv_dosyasi eksik/hatalı (metin)"
+    if not (b.tam_sayi_mi(kayit_ayar.get("csv_flush_aralik_adim")) and kayit_ayar["csv_flush_aralik_adim"] > 0):
+        return False, "gorev_kaydi.csv_flush_aralik_adim eksik/hatalı (pozitif tam sayı)"
+    if not (b.tam_sayi_mi(kayit_ayar.get("ondalik_hane")) and kayit_ayar["ondalik_hane"] >= 0):
+        return False, "gorev_kaydi.ondalik_hane eksik/hatalı (negatif olmayan tam sayı)"
+    kolonlar = kayit_ayar.get("csv_kolonlar")
+    if not (isinstance(kolonlar, list) and len(kolonlar) > 0
+            and all(isinstance(k, str) and len(k) > 0 for k in kolonlar)):
+        return False, "gorev_kaydi.csv_kolonlar eksik/hatalı (boş olmayan metin listesi)"
+    if len(set(kolonlar)) != len(kolonlar):
+        return False, "gorev_kaydi.csv_kolonlar tekrar eden kolon içeriyor"
+    return True, "GOREV_KAYDI_AYARLARI_GECERLI"
+
+
+def kayit_baslat(kayit_ayar):
+    try:
+        dosya = open(kayit_ayar["csv_dosyasi"], "w", newline="", encoding="utf-8")
+    except OSError as hata:
+        return False, "KAYIT_ACILAMADI: " + str(hata)
+    try:
+        yazici = csv.DictWriter(dosya, fieldnames=kayit_ayar["csv_kolonlar"], extrasaction="raise")
+        yazici.writeheader()
+        dosya.flush()
+    except (OSError, ValueError) as hata:
+        dosya.close()
+        return False, "KAYIT_BASLIGI_YAZILAMADI: " + str(hata)
+    return True, {"dosya": dosya, "yazici": yazici, "satir_sayisi": 0}
+
+
+def kayit_satir_yaz(kayit_durumu, satir_sozluk, kayit_ayar):
+    kolonlar = kayit_ayar["csv_kolonlar"]
+    eksik_kolon = [ad for ad in satir_sozluk if ad not in kolonlar]
+    if eksik_kolon:
+        return False, "csv_kolonlar içinde eksik kolon(lar): " + ", ".join(eksik_kolon)
+    bilinmeyen = [ad for ad in kolonlar if ad not in satir_sozluk]
+    if bilinmeyen:
+        return False, "csv_kolonlar içinde tanınmayan kolon(lar): " + ", ".join(bilinmeyen)
+    try:
+        kayit_durumu["yazici"].writerow(satir_sozluk)
+        kayit_durumu["satir_sayisi"] += 1
+        if kayit_durumu["satir_sayisi"] % kayit_ayar["csv_flush_aralik_adim"] == 0:
+            kayit_durumu["dosya"].flush()
+    except (OSError, ValueError) as hata:
+        return False, "KAYIT_SATIRI_YAZILAMADI: " + str(hata)
+    return True, "YAZILDI"
+
+
+def kayit_kapat(kayit_durumu):
+    dosya = kayit_durumu["dosya"]
+    if dosya.closed:
+        return True, "KAYIT_ZATEN_KAPALI"
+    try:
+        dosya.flush()
+        dosya.close()
+    except OSError as hata:
+        return False, "KAYIT_KAPATILAMADI: " + str(hata)
+    return True, "KAYIT_KAPATILDI(" + str(kayit_durumu["satir_sayisi"]) + " satır)"
+
+
+def bos_satir_olustur(epoch, elapsed, adim, durum_adi, olay):
+    return {
+        "timestamp_epoch": epoch, "elapsed_sn": elapsed, "adim": adim, "durum": durum_adi, "irtifa_m": "",
+        "drone_n": "", "drone_e": "", "drone_vn": "", "drone_ve": "", "drone_vd": "", "tespit_var": "",
+        "kamera_hata_n": "", "kamera_hata_e": "", "kamera_yatay_hata_m": "",
+        "kestirim_n": "", "kestirim_e": "", "kestirim_vn": "", "kestirim_ve": "", "kestirim_hiz_mps": "",
+        "komut_vn": "", "komut_ve": "", "komut_vd": "", "ucgen_ret_sayisi": "", "olay": olay,
+    }
+
+
+def dongu_satiri_olustur(epoch, elapsed, adim, dmr, telem, hata, kestirim, tespit_var, uygulanan,
+                         ucgen_ret_sayisi, olay):
+    if dmr is None or telem is None:
+        satir = bos_satir_olustur(epoch, elapsed, adim, "TELEMETRI_YOK", olay)
+    else:
+        satir = bos_satir_olustur(epoch, elapsed, adim, dmr["durum"], olay)
+        satir["irtifa_m"] = telem["irtifa_m"]
+        satir["drone_n"] = telem["ned"]["x"]
+        satir["drone_e"] = telem["ned"]["y"]
+        satir["drone_vn"] = telem["ned"]["vx"]
+        satir["drone_ve"] = telem["ned"]["vy"]
+        satir["drone_vd"] = telem["ned"]["vz"]
+    satir["tespit_var"] = int(tespit_var)
+    if tespit_var and hata is not None:
+        satir["kamera_hata_n"] = hata["hata_n_m"]
+        satir["kamera_hata_e"] = hata["hata_e_m"]
+        satir["kamera_yatay_hata_m"] = hata["yatay_mesafe_m"]
+        if kestirim is not None:
+            satir["kestirim_n"] = kestirim["hedef_n"]
+            satir["kestirim_e"] = kestirim["hedef_e"]
+            satir["kestirim_vn"] = kestirim["hedef_vn"]
+            satir["kestirim_ve"] = kestirim["hedef_ve"]
+            satir["kestirim_hiz_mps"] = kestirim["hedef_hiz_mps"]
+    vn_u, ve_u, vd_u = uygulanan
+    satir["komut_vn"] = vn_u
+    satir["komut_ve"] = ve_u
+    satir["komut_vd"] = vd_u
+    satir["ucgen_ret_sayisi"] = ucgen_ret_sayisi
+    return True, satir
+
+
+def inis_satiri_yaz(kayit_durumu, kayit_ayar, inis_sonuc, adim, gorev_t0):
+    satir = bos_satir_olustur(time.time(), time.monotonic() - gorev_t0, adim, "INIS", "INIS_DISARM")
+    satir["irtifa_m"] = inis_sonuc["son_irtifa_m"]
+    satir["drone_n"] = inis_sonuc["son_ned"]["x"]
+    satir["drone_e"] = inis_sonuc["son_ned"]["y"]
+    return kayit_satir_yaz(kayit_durumu, satir, kayit_ayar)
 
 
 # --------------------------------------------------------------------------
@@ -59,7 +175,8 @@ def algi_adimi(baglanti, kamera_durumu, kamera_ayar, goruntu_ayar, mav_ayar):
 # --------------------------------------------------------------------------
 # Görev döngüsü (durum makinesi)
 # --------------------------------------------------------------------------
-def gorev_dongusu(baglanti, kamera_durumu, takip_ayar, inis_ayar, kamera_ayar, goruntu_ayar, ucus_ayar, mav_ayar):
+def gorev_dongusu(baglanti, kamera_durumu, takip_ayar, inis_ayar, kamera_ayar, goruntu_ayar, ucus_ayar, mav_ayar,
+                  kayit_durumu, kayit_ayar, gorev_t0):
     adim_suresi = 1.0 / ucus_ayar["hiz_komut_hz"]
     ondalik = inis_ayar["ondalik_hane"]
     esik_irtifa = takip_ayar["takip_irtifasi_m"] + takip_ayar["irtifa_bant_m"]
@@ -110,6 +227,7 @@ def gorev_dongusu(baglanti, kamera_durumu, takip_ayar, inis_ayar, kamera_ayar, g
         telem = algi["telem"]
         dmr = None
         hata = None
+        tespit_var = False
         if telem is None:
             if telem_kayip_baslangic is None:
                 telem_kayip_baslangic = simdi
@@ -201,6 +319,17 @@ def gorev_dongusu(baglanti, kamera_durumu, takip_ayar, inis_ayar, kamera_ayar, g
         if not ok:
             return False, "HIZ_KOMUTU_HATASI: " + str(uygulanan)
 
+        olay = ""
+        if dmr is not None and dmr["gecis_mesaji"]:
+            olay = dmr["gecis_mesaji"].split(" (")[0].replace(" -> ", "->")
+        ok, satir = dongu_satiri_olustur(time.time(), simdi - gorev_t0, adim, dmr, telem, hata, son_kestirim,
+                                         tespit_var, uygulanan, ucgen_ret_sayisi, olay)
+        if not ok:
+            return False, "KAYIT_SATIRI_OLUSTURULAMADI: " + str(satir)
+        ok, mesaj = kayit_satir_yaz(kayit_durumu, satir, kayit_ayar)
+        if not ok:
+            return False, "KAYIT_HATASI: " + mesaj
+
         if dmr is not None and dmr["rtl_gerekli"]:
             return False, "RTL_GEREKLI(" + dmr["neden"] + ")"
 
@@ -247,8 +376,10 @@ def gorev_dongusu(baglanti, kamera_durumu, takip_ayar, inis_ayar, kamera_ayar, g
 # --------------------------------------------------------------------------
 # Görev akışı
 # --------------------------------------------------------------------------
-def gorev_adimlari(baglanti, kamera_durumu, mav, ucus, kamera, goruntu, takip_ayar, inis_ayar, durum):
+def gorev_adimlari(baglanti, kamera_durumu, mav, ucus, kamera, goruntu, takip_ayar, inis_ayar, kayit_ayar,
+                   kayit_durumu, durum):
     durum["ucus_basladi"] = True
+    gorev_t0 = time.monotonic()
 
     ok, mesaj = b.kalkis_yap(baglanti, takip_ayar["baslangic_irtifasi_m"], ucus, mav)
     print("[KALKIS] " + str(ok) + " | " + str(mesaj))
@@ -261,10 +392,12 @@ def gorev_adimlari(baglanti, kamera_durumu, mav, ucus, kamera, goruntu, takip_ay
         return False
     time.sleep(takip_ayar["gimbal_yerlesme_suresi_sn"])
 
-    ok, sonuc = gorev_dongusu(baglanti, kamera_durumu, takip_ayar, inis_ayar, kamera, goruntu, ucus, mav)
+    ok, sonuc = gorev_dongusu(baglanti, kamera_durumu, takip_ayar, inis_ayar, kamera, goruntu, ucus, mav,
+                              kayit_durumu, kayit_ayar, gorev_t0)
     if not ok:
         print("[GOREV] False | " + str(sonuc))
         return False
+    adim_sayisi = sonuc["adim"]
     ondalik = inis_ayar["ondalik_hane"]
     print("[GOREV] True | INIS KRITERLERI ONAYLANDI")
     print("  Ortalama komut Hz          : " + str(round(sonuc["ortalama_hz"], ondalik)))
@@ -288,10 +421,14 @@ def gorev_adimlari(baglanti, kamera_durumu, mav, ucus, kamera, goruntu, takip_ay
     print("  Son irtifa                 : " + str(round(sonuc["son_irtifa_m"], ondalik)) + " m")
     print("  İniş süresi                : " + str(round(sonuc["inis_sure_sn"], ondalik)) + " sn")
     durum["gorev_yere_indi"] = True
+    ok, mesaj = inis_satiri_yaz(kayit_durumu, kayit_ayar, sonuc, adim_sayisi, gorev_t0)
+    print("[KAYIT-INIS] " + str(ok) + " | " + mesaj)
+    if not ok:
+        return False
     return True
 
 
-def gorev_calistir(mav, ucus, kamera, goruntu, takip_ayar, inis_ayar):
+def gorev_calistir(mav, ucus, kamera, goruntu, takip_ayar, inis_ayar, kayit_ayar):
     ok, baglanti = b.mavlink_baglan(mav)
     if not ok:
         print("[HATA] MAVLink bağlantısı kurulamadı: " + str(baglanti))
@@ -306,10 +443,21 @@ def gorev_calistir(mav, ucus, kamera, goruntu, takip_ayar, inis_ayar):
         return False
     print("[KAMERA] True | ilk geçerli kare alındı (" + kamera_durumu["ayrinti"] + ")")
 
+    ok, kayit_durumu = kayit_baslat(kayit_ayar)
+    if not ok:
+        print("[HATA] Görev kaydı başlatılamadı: " + str(kayit_durumu))
+        kamera_ok, kamera_mesaj = g.kamera_kapat(kamera_durumu)
+        print("[KAMERA KAPAT] " + str(kamera_ok) + " | " + kamera_mesaj)
+        kapat_ok, kapat_mesaj = b.baglanti_kapat(baglanti)
+        print("[KAPAT] " + str(kapat_ok) + " | " + kapat_mesaj)
+        return False
+    print("[KAYIT] True | " + kayit_ayar["csv_dosyasi"] + " açıldı")
+
     durum = {"ucus_basladi": False, "gorev_yere_indi": False}
     sonuc = False
     try:
-        sonuc = gorev_adimlari(baglanti, kamera_durumu, mav, ucus, kamera, goruntu, takip_ayar, inis_ayar, durum)
+        sonuc = gorev_adimlari(baglanti, kamera_durumu, mav, ucus, kamera, goruntu, takip_ayar, inis_ayar,
+                               kayit_ayar, kayit_durumu, durum)
     except KeyboardInterrupt:
         print("[UYARI] Ctrl+C: güvenli RTL'ye geçiliyor")
         sonuc = False
@@ -323,17 +471,20 @@ def gorev_calistir(mav, ucus, kamera, goruntu, takip_ayar, inis_ayar):
             if not rtl_ok:
                 print("[KRITIK] Acil RTL doğrulanamadı! Manuel müdahale gerekebilir.")
             sonuc = False
+        kayit_ok, kayit_mesaj = kayit_kapat(kayit_durumu)
+        print("[KAYIT KAPAT] " + str(kayit_ok) + " | " + kayit_mesaj)
         kamera_ok, kamera_mesaj = g.kamera_kapat(kamera_durumu)
         print("[KAMERA KAPAT] " + str(kamera_ok) + " | " + kamera_mesaj)
         kapat_ok, kapat_mesaj = b.baglanti_kapat(baglanti)
         print("[KAPAT] " + str(kapat_ok) + " | " + kapat_mesaj)
-        if not (kamera_ok and kapat_ok):
+        if not (kayit_ok and kamera_ok and kapat_ok):
             sonuc = False
     return sonuc
 
 
 def main():
-    ayristirici = argparse.ArgumentParser(description="Aşama 4: tam otonom takip, durum makinesi ve platforma iniş")
+    ayristirici = argparse.ArgumentParser(
+        description="Aşama 5: tam otonom takip, durum makinesi, platforma iniş ve CSV kaydı")
     ayristirici.add_argument(
         "--ayar", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "ayarlar.json"))
     argumanlar = ayristirici.parse_args()
@@ -342,8 +493,9 @@ def main():
     if not ok:
         print("[HATA] " + str(veri))
         return False
-    mav, ucus, kamera, goruntu, takip_ayar, inis_ayar = (
-        veri["mavlink"], veri["ucus"], veri["kamera"], veri["goruntu"], veri["takip"], veri["inis_gorevi"])
+    mav, ucus, kamera, goruntu, takip_ayar, inis_ayar, kayit_ayar = (
+        veri["mavlink"], veri["ucus"], veri["kamera"], veri["goruntu"], veri["takip"], veri["inis_gorevi"],
+        veri["gorev_kaydi"])
 
     ok, mesaj = b.ayar_dogrula(mav, ucus)
     if not ok:
@@ -361,8 +513,12 @@ def main():
     if not ok:
         print("[HATA] " + mesaj)
         return False
+    ok, mesaj = gorev_kaydi_ayar_dogrula(kayit_ayar)
+    if not ok:
+        print("[HATA] " + mesaj)
+        return False
 
-    sonuc = gorev_calistir(mav, ucus, kamera, goruntu, takip_ayar, inis_ayar)
+    sonuc = gorev_calistir(mav, ucus, kamera, goruntu, takip_ayar, inis_ayar, kayit_ayar)
     print("GÖREV SONUCU: " + ("BAŞARILI" if sonuc else "BAŞARISIZ"))
     return sonuc
 
