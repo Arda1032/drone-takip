@@ -170,7 +170,18 @@
     "debug_capraz_boyut_px": 12,
     "debug_yazi_olcegi": 0.4,
     "debug_yazi_kalinlik_px": 1,
-    "debug_yazi_ofset_px": 6
+    "debug_yazi_ofset_px": 6,
+    "canli_pencere_aktif": true,
+    "canli_pencere_adi": "Kuasar Gorev 6 - Canli Kamera",
+    "canli_pencere_bekleme_ms": 1,
+    "canli_pencere_merkez_renk_bgr": [255, 255, 255],
+    "canli_pencere_hud_renk_bgr": [255, 255, 255],
+    "canli_pencere_uyari_renk_bgr": [0, 0, 255],
+    "canli_pencere_hud_olcek": 0.5,
+    "canli_pencere_hud_kalinlik_px": 1,
+    "canli_pencere_hud_x_px": 10,
+    "canli_pencere_hud_y_px": 22,
+    "canli_pencere_hud_satir_aralik_px": 20
   },
   "takip": {
     "baslangic_irtifasi_m": 15.0,
@@ -232,7 +243,7 @@
     "telemetri_kayip_timeout_sn": 2.0,
     "kayip_test_aktif": false,
     "kayip_test_gecikme_sn": 5.0,
-    "kayip_test_sure_sn": 1.5,
+    "kayip_test_sure_sn": 20.0,
     "ilerleme_log_aralik_adim": 40,
     "ondalik_hane": 3
   },
