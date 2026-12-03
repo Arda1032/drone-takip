@@ -7,7 +7,7 @@
   },
   "baslangic": {
     "baslangic_x": 5.0,
-    "baslangic_y": -5.0,
+    "baslangic_y": -26.0,
     "baslangic_z": 0.1,
     "baslangic_yaw_deg": 0.0
   },
@@ -91,7 +91,7 @@
     "kalkis_irtifasi_m": 5.0,
     "irtifa_tolerans_m": 0.5,
     "kalkis_timeout_sn": 30.0,
-    "maks_yatay_hiz_mps": 3.0,
+    "maks_yatay_hiz_mps": 2.2,
     "maks_yukselme_hizi_mps": 2.0,
     "maks_alcalma_hizi_mps": 1.5,
     "hiz_komut_hz": 20.0,
@@ -210,6 +210,7 @@
     "kisa_durma_sure_sn": 2.0,
     "debug_yuksek_dosyasi": "debug_tespit_yuksek.png",
     "debug_alcak_dosyasi": "debug_tespit_alcak.png",
+    "debug_son_alcak_dosyasi": "debug_tespit_son_alcak.png",
     "ilerleme_log_aralik_adim": 40,
     "ondalik_hane": 3
   },
@@ -243,9 +244,37 @@
     "telemetri_kayip_timeout_sn": 2.0,
     "kayip_test_aktif": false,
     "kayip_test_gecikme_sn": 5.0,
-    "kayip_test_sure_sn": 20.0,
+    "kayip_test_sure_sn": 1.5,
     "ilerleme_log_aralik_adim": 40,
     "ondalik_hane": 3
+  },
+  "tarama": {
+    "aktif": true,
+    "irtifa_m": 15.0,
+    "hiz_mps": 2.0,
+    "kp_yatay": 0.6,
+    "kp_dikey": 0.5,
+    "varis_tolerans_m": 1.5,
+    "tespit_onay_adim": 3,
+    "tetik_wp_indeksi": 2,
+    "noktalar_ned": [[10.0, 0.0], [0.0, 12.0], [-24.0, 12.0], [-24.0, 35.0]]
+  },
+  "senkron": {
+    "tetik_dosyasi": "hedef_tetik.flag",
+    "tetik_bekleme_timeout_sn": 90.0,
+    "alt_surec_hazir_timeout_sn": 15.0,
+    "alt_surec_kapanis_timeout_sn": 5.0,
+    "alt_surec_poll_sn": 0.1,
+    "hedef_script_dosyasi": "hedef_hareket.py",
+    "alt_surec_log_dosyasi": "hedef_hareket.log"
+  },
+  "kayip_senaryosu": {
+    "on_takip_aktif": true,
+    "on_takip_hiz_mps": 1.0,
+    "on_takip_sure_sn": 28.0,
+    "kacis_hiz_mps": 3.0,
+    "kacis_mesafe_m": 120.0,
+    "kacis_yon_deg": 0.0
   },
   "gorev_kaydi": {
     "csv_dosyasi": "gorev_kaydi.csv",

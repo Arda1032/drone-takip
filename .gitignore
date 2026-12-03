@@ -3,3 +3,5 @@ __pycache__/
 *.csv
 *.png
 gorev_ozet.json
+hedef_hareket.log
+hedef_tetik.flag

@@ -1,16 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-AŞAMA 1 - Gazebo Harmonic hareketli hedef (hedef_kare_platform) bağımsız test scripti.
-
-- TÜM parametreler ayarlar.json'dan okunur (kodda gömülü sayı yok).
-- Platform /world/<dünya>/set_pose servisi ile >= min_kabul_edilebilir_hz hızında taşınır.
-- Önce gz.transport Python bağlaması denenir, yoksa/başarısızsa `gz service` CLI'ına düşülür.
-- Her fonksiyon bool veya (bool, veri) döner ve çağrıldığı her yerde kontrol edilir.
-- Her set_pose yanıtı doğrulanır; ortalama Hz ve en düşük saniyelik pencere Hz'i raporlanır.
-- Her adım hedef_gercek.csv dosyasına yazılır.
-
-Kullanım:  python3 hedef_hareket.py [--ayar ayarlar.json]
+AŞAMA 1+ - Gazebo Harmonic hareketli hedef (hedef_kare_platform) hareket ve senaryo scripti.
+Kullanım: python3 hedef_hareket.py [--ayar ayarlar.json] [--sabit] [--senaryo normal|kayip] [--tetik-dosyasi YOL]
 """
 
 import argparse
@@ -20,14 +12,12 @@ import json
 import math
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import time
 
 
-# --------------------------------------------------------------------------
-# Ayar okuma ve doğrulama
-# --------------------------------------------------------------------------
 def komut_satiri_oku():
     ayristirici = argparse.ArgumentParser(description="Gazebo hedef platform hareket scripti")
     ayristirici.add_argument(
@@ -35,8 +25,15 @@ def komut_satiri_oku():
         default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "ayarlar.json"),
         help="ayarlar.json yolu",
     )
+    ayristirici.add_argument("--sabit", action="store_true",
+                             help="hiz_mps ne olursa olsun platformu başlangıç konumunda sabit tut (SABIT faz)")
+    ayristirici.add_argument("--senaryo", choices=("normal", "kayip"), default="normal",
+                             help="normal: düz+yay+durma, kayip: ON_TAKIP + KACIS (fiziksel hedef kaybı)")
+    ayristirici.add_argument("--tetik-dosyasi", default=None, dest="tetik",
+                             help="verilirse platform BEKLIYOR fazında bekler; dosya oluşunca harekete geçer")
     argumanlar = ayristirici.parse_args()
-    return True, argumanlar.ayar
+    return True, {"ayar": argumanlar.ayar, "sabit": argumanlar.sabit, "senaryo": argumanlar.senaryo,
+                  "tetik": argumanlar.tetik}
 
 
 def ayar_oku(dosya_yolu):
@@ -64,24 +61,7 @@ def tip_dogru_mu(deger, tip):
     return False
 
 
-def csv_kolonlari_dogrula(kolonlar):
-    beklenen = (
-        "timestamp_epoch", "elapsed_sn", "faz", "x", "y", "z",
-        "yaw_rad", "vx", "vy", "hiz_mps", "set_pose_sonuc",
-    )
-    eksik = [ad for ad in beklenen if ad not in kolonlar]
-    if eksik:
-        return False, "csv_kolonlar içinde eksik sütun(lar): " + ", ".join(eksik)
-    bilinmeyen = [ad for ad in kolonlar if ad not in beklenen]
-    if bilinmeyen:
-        return False, "csv_kolonlar içinde tanınmayan sütun(lar): " + ", ".join(bilinmeyen)
-    if len(set(kolonlar)) != len(kolonlar):
-        return False, "csv_kolonlar içinde tekrarlayan sütun adı var"
-    return True, "CSV kolonları geçerli"
-
-
-def ayar_coz_ve_dogrula(ham):
-    """Hiyerarşik JSON'u düz sözlüğe çevirir; tip, kolon ve mantık kontrolü yapar."""
+def ayar_coz_ve_dogrula(ham, sabit_zorla, kayip_senaryosu):
     sema = [
         ("dunya", "dunya_adi", "metin"),
         ("hedef_model", "hedef_model_adi", "metin"),
@@ -98,7 +78,6 @@ def ayar_coz_ve_dogrula(ham):
         ("hedef_hareket", "durduktan_sonra_bekleme_sn", "sayi"),
         ("zamanlama", "guncelleme_hz", "sayi"),
         ("zamanlama", "min_kabul_edilebilir_hz", "sayi"),
-        ("zamanlama", "hz_pencere_suresi_sn", "sayi"),
         ("zamanlama", "maksimum_calisma_timeout_sn", "sayi"),
         ("zamanlama", "servis_timeout_ms", "sayi"),
         ("zamanlama", "maks_ardisik_basarisiz_adim", "sayi"),
@@ -134,20 +113,20 @@ def ayar_coz_ve_dogrula(ham):
             return False, "Parametre tipi/değeri hatalı: '" + bolum + "." + ad + "' (beklenen: " + tip + ")"
         p[ad] = bolum_verisi[ad]
 
+    pencere = ham["zamanlama"].get("hz_pencere_suresi_sn")
+    if pencere is not None and not (tip_dogru_mu(pencere, "sayi") and pencere > 0):
+        return False, "zamanlama.hz_pencere_suresi_sn varsa pozitif sayı olmalı"
+    p["hz_pencere_suresi_sn"] = pencere
+
     for ad in tam_sayi_alanlar:
         if not float(p[ad]).is_integer():
             return False, "Parametre tam sayı olmalı: " + ad
         p[ad] = int(p[ad])
 
-    kolon_ok, kolon_mesaj = csv_kolonlari_dogrula(p["csv_kolonlar"])
-    if not kolon_ok:
-        return False, "Ayar doğrulama hatası: " + kolon_mesaj
-
     kontroller = [
         (p["hiz_mps"] >= 0, "hiz_mps negatif olamaz"),
         (p["guncelleme_hz"] > 0, "guncelleme_hz > 0 olmalı"),
         (p["min_kabul_edilebilir_hz"] > 0, "min_kabul_edilebilir_hz > 0 olmalı"),
-        (p["hz_pencere_suresi_sn"] > 0, "hz_pencere_suresi_sn > 0 olmalı"),
         (p["guncelleme_hz"] >= p["min_kabul_edilebilir_hz"],
          "guncelleme_hz, min_kabul_edilebilir_hz değerinden küçük olamaz"),
         (p["maksimum_calisma_timeout_sn"] > 0, "maksimum_calisma_timeout_sn > 0 olmalı"),
@@ -168,7 +147,9 @@ def ayar_coz_ve_dogrula(ham):
         if not kosul:
             return False, "Ayar doğrulama hatası: " + mesaj
 
-    if p["hiz_mps"] > 0:
+    if kayip_senaryosu:
+        pass
+    elif p["hiz_mps"] > 0 and not sabit_zorla:
         hareket_kontrolleri = [
             (p["duz_mesafe_m"] >= 0, "duz_mesafe_m negatif olamaz"),
             (p["yay_yaricap_m"] > 0, "hiz_mps > 0 iken yay_yaricap_m > 0 olmalı"),
@@ -183,9 +164,38 @@ def ayar_coz_ve_dogrula(ham):
     return True, p
 
 
-# --------------------------------------------------------------------------
-# Yol planı ve hedef durumu (saf matematik)
-# --------------------------------------------------------------------------
+def senkron_ayar_dogrula(senkron_ayar):
+    if not isinstance(senkron_ayar, dict):
+        return False, "'senkron' bölümü JSON nesnesi olmalı (--tetik-dosyasi için gerekli)"
+    if not (tip_dogru_mu(senkron_ayar.get("tetik_bekleme_timeout_sn"), "sayi") and senkron_ayar["tetik_bekleme_timeout_sn"] > 0):
+        return False, "senkron.tetik_bekleme_timeout_sn eksik/hatalı (pozitif sayı)"
+    return True, "SENKRON_AYARLARI_GECERLI"
+
+
+def sinyal_yakalayici_kur(kesme):
+    def yakala(sinyal_no, kare):
+        kesme["istendi"] = True
+        kesme["sinyal"] = sinyal_no
+    try:
+        signal.signal(signal.SIGTERM, yakala)
+        signal.signal(signal.SIGINT, yakala)
+    except (ValueError, OSError) as hata:
+        return False, "SINYAL_YAKALAYICI_KURULAMADI: " + str(hata)
+    return True, "SINYAL_YAKALAYICI_KURULDU"
+
+
+def tetik_var_mi(tetik_yolu):
+    try:
+        return True, os.path.exists(tetik_yolu)
+    except OSError as hata:
+        return False, "TETIK_KONTROL_HATASI: " + str(hata)
+
+
+def bekliyor_durumu(plan):
+    return True, {"faz": "BEKLIYOR", "x": plan["x0"], "y": plan["y0"], "z": plan["z"], "yaw_rad": plan["yaw0_rad"],
+                  "vx": 0.0, "vy": 0.0, "hiz_mps": 0.0, "bitti": False}
+
+
 def yaw_den_quaternion(yaw_rad):
     if not math.isfinite(yaw_rad):
         return False, "yaw_rad sonlu bir sayı değil"
@@ -193,7 +203,48 @@ def yaw_den_quaternion(yaw_rad):
     return True, (0.0, 0.0, math.sin(yari), math.cos(yari))
 
 
-def yol_planla(p):
+def kayip_senaryosu_ayar_dogrula(kayip_ayar, zamanlama_ayar):
+    if not isinstance(kayip_ayar, dict) or not isinstance(zamanlama_ayar, dict):
+        return False, "'kayip_senaryosu' ve 'zamanlama' bölümleri JSON nesnesi olmalı"
+    if not isinstance(kayip_ayar.get("on_takip_aktif"), bool):
+        return False, "kayip_senaryosu.on_takip_aktif eksik/hatalı (bool)"
+    for ad in ("on_takip_hiz_mps", "on_takip_sure_sn", "kacis_hiz_mps", "kacis_mesafe_m"):
+        if not (tip_dogru_mu(kayip_ayar.get(ad), "sayi") and kayip_ayar[ad] > 0):
+            return False, "kayip_senaryosu." + ad + " eksik/hatalı (pozitif sayı)"
+    if not tip_dogru_mu(kayip_ayar.get("kacis_yon_deg"), "sayi"):
+        return False, "kayip_senaryosu.kacis_yon_deg eksik/hatalı (sayı)"
+    if not (tip_dogru_mu(zamanlama_ayar.get("maksimum_calisma_timeout_sn"), "sayi")
+            and zamanlama_ayar["maksimum_calisma_timeout_sn"] > 0):
+        return False, "zamanlama.maksimum_calisma_timeout_sn eksik/hatalı"
+    on_sure = kayip_ayar["on_takip_sure_sn"] if kayip_ayar["on_takip_aktif"] else 0.0
+    hareket_suresi = on_sure + kayip_ayar["kacis_mesafe_m"] / kayip_ayar["kacis_hiz_mps"]
+    if hareket_suresi >= zamanlama_ayar["maksimum_calisma_timeout_sn"]:
+        return False, ("kayip_senaryosu planlanan hareket süresi (" + str(hareket_suresi)
+                       + " sn) maksimum_calisma_timeout_sn değerini aşıyor")
+    return True, "KAYIP_SENARYOSU_AYARLARI_GECERLI"
+
+
+def kayip_yol_planla(p, kayip_ayar):
+    yaw0 = math.radians(p["baslangic_yaw_deg"])
+    on_sure = kayip_ayar["on_takip_sure_sn"] if kayip_ayar["on_takip_aktif"] else 0.0
+    on_mesafe = kayip_ayar["on_takip_hiz_mps"] * on_sure
+    kacis_yon = math.radians(kayip_ayar["kacis_yon_deg"])
+    kacis_sure = kayip_ayar["kacis_mesafe_m"] / kayip_ayar["kacis_hiz_mps"]
+    kacis_x = p["baslangic_x"] + on_mesafe * math.cos(yaw0)
+    kacis_y = p["baslangic_y"] + on_mesafe * math.sin(yaw0)
+    return True, {
+        "mod": "KAYIP", "x0": p["baslangic_x"], "y0": p["baslangic_y"], "z": p["baslangic_z"],
+        "yaw0_rad": yaw0, "hiz": kayip_ayar["kacis_hiz_mps"],
+        "on_hiz": kayip_ayar["on_takip_hiz_mps"], "on_sure_sn": on_sure,
+        "kacis_x": kacis_x, "kacis_y": kacis_y, "kacis_yon_rad": kacis_yon,
+        "kacis_hiz": kayip_ayar["kacis_hiz_mps"], "kacis_sure_sn": kacis_sure,
+        "kacis_x_son": kacis_x + kayip_ayar["kacis_mesafe_m"] * math.cos(kacis_yon),
+        "kacis_y_son": kacis_y + kayip_ayar["kacis_mesafe_m"] * math.sin(kacis_yon),
+        "toplam_sure_sn": on_sure + kacis_sure + p["durduktan_sonra_bekleme_sn"],
+    }
+
+
+def yol_planla(p, sabit_zorla):
     yaw0 = math.radians(p["baslangic_yaw_deg"])
     plan = {
         "x0": p["baslangic_x"],
@@ -202,8 +253,9 @@ def yol_planla(p):
         "yaw0_rad": yaw0,
         "hiz": p["hiz_mps"],
     }
-    if p["hiz_mps"] == 0:
+    if p["hiz_mps"] == 0 or sabit_zorla:
         plan["mod"] = "SABIT"
+        plan["hiz"] = 0.0
         plan["toplam_sure_sn"] = p["sabit_sure_sn"]
         return True, plan
 
@@ -234,26 +286,45 @@ def yol_planla(p):
 
 
 def yay_noktasi(plan, phi):
-    """Yay üzerinde phi (rad) kadar dönülmüş nokta ve yönelimi döndürür."""
-    if not math.isfinite(phi):
-        return False, "Yay açısı (phi) sonlu bir sayı değil"
     yaw = plan["yaw0_rad"] + plan["isaret"] * phi
     x = plan["merkez_x"] + plan["isaret"] * plan["yaricap_m"] * math.sin(yaw)
     y = plan["merkez_y"] - plan["isaret"] * plan["yaricap_m"] * math.cos(yaw)
-    if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(yaw)):
-        return False, "Yay noktası hesaplaması sonlu olmayan değer üretti"
-    return True, (x, y, yaw)
+    return x, y, yaw
 
 
 def hedef_durumu_hesapla(t, plan):
-    if not math.isfinite(t) or t < 0:
-        return False, "Geçersiz veya negatif zaman verildi"
+    if t < 0:
+        return False, "Negatif zaman verildi"
     z = plan["z"]
     if plan["mod"] == "SABIT":
         return True, {
             "faz": "SABIT", "x": plan["x0"], "y": plan["y0"], "z": z,
             "yaw_rad": plan["yaw0_rad"], "vx": 0.0, "vy": 0.0, "hiz_mps": 0.0,
             "bitti": t >= plan["toplam_sure_sn"],
+        }
+
+    if plan["mod"] == "KAYIP":
+        bitti = t >= plan["toplam_sure_sn"]
+        yaw = plan["yaw0_rad"]
+        if t < plan["on_sure_sn"]:
+            yol = plan["on_hiz"] * t
+            return True, {
+                "faz": "ON_TAKIP", "x": plan["x0"] + yol * math.cos(yaw), "y": plan["y0"] + yol * math.sin(yaw),
+                "z": z, "yaw_rad": yaw, "vx": plan["on_hiz"] * math.cos(yaw), "vy": plan["on_hiz"] * math.sin(yaw),
+                "hiz_mps": plan["on_hiz"], "bitti": bitti,
+            }
+        gecen = t - plan["on_sure_sn"]
+        if gecen < plan["kacis_sure_sn"]:
+            yol = plan["kacis_hiz"] * gecen
+            yon = plan["kacis_yon_rad"]
+            return True, {
+                "faz": "KACIS", "x": plan["kacis_x"] + yol * math.cos(yon), "y": plan["kacis_y"] + yol * math.sin(yon),
+                "z": z, "yaw_rad": yaw, "vx": plan["kacis_hiz"] * math.cos(yon), "vy": plan["kacis_hiz"] * math.sin(yon),
+                "hiz_mps": plan["kacis_hiz"], "bitti": bitti,
+            }
+        return True, {
+            "faz": "DURDU", "x": plan["kacis_x_son"], "y": plan["kacis_y_son"], "z": z, "yaw_rad": yaw,
+            "vx": 0.0, "vy": 0.0, "hiz_mps": 0.0, "bitti": bitti,
         }
 
     yol = plan["hiz"] * t
@@ -270,28 +341,19 @@ def hedef_durumu_hesapla(t, plan):
         }
     if yol < plan["duz_mesafe_m"] + plan["yay_uzunluk_m"]:
         phi = (yol - plan["duz_mesafe_m"]) / plan["yaricap_m"]
-        ok, nokta = yay_noktasi(plan, phi)
-        if not ok:
-            return False, nokta
-        x, y, yaw = nokta
+        x, y, yaw = yay_noktasi(plan, phi)
         return True, {
             "faz": "YAY", "x": x, "y": y, "z": z, "yaw_rad": yaw,
             "vx": plan["hiz"] * math.cos(yaw), "vy": plan["hiz"] * math.sin(yaw),
             "hiz_mps": plan["hiz"], "bitti": bitti,
         }
-    ok, nokta = yay_noktasi(plan, plan["yay_acisi_rad"])
-    if not ok:
-        return False, nokta
-    x, y, yaw = nokta
+    x, y, yaw = yay_noktasi(plan, plan["yay_acisi_rad"])
     return True, {
         "faz": "DURDU", "x": x, "y": y, "z": z, "yaw_rad": yaw,
         "vx": 0.0, "vy": 0.0, "hiz_mps": 0.0, "bitti": bitti,
     }
 
 
-# --------------------------------------------------------------------------
-# set_pose iletişimi
-# --------------------------------------------------------------------------
 def python_baglama_hazirla(transport_adaylari, msgs_adaylari):
     hatalar = []
     for transport_adi in transport_adaylari:
@@ -349,7 +411,7 @@ def set_pose_python(baglanti, servis, model_adi, x, y, z, quat, timeout_ms):
             servis, istek, baglanti["Pose"], baglanti["Boolean"], timeout_ms)
     except Exception as hata:
         return False, "ISTISNA: " + str(hata).replace("\n", " ")
-    if not sonuc or yanit is None:
+    if not sonuc:
         return False, "YANIT_YOK_VEYA_TIMEOUT"
     if yanit.data is True:
         return True, "ONAYLANDI"
@@ -377,16 +439,12 @@ def set_pose_cli(baglanti, servis, model_adi, x, y, z, quat, timeout_ms, subproc
         return False, "CLI_SUBPROCESS_TIMEOUT"
     except OSError as hata:
         return False, "CLI_ISTISNA: " + str(hata).replace("\n", " ")
-    if sonuc.returncode != 0:
-        hata_detay = (sonuc.stderr or sonuc.stdout).strip().replace("\n", " ")
-        return False, "CLI_HATA_KODU(" + str(sonuc.returncode) + "): " + hata_detay
-    stdout_kucuk = sonuc.stdout.lower()
-    if "data: true" in stdout_kucuk:
+    cikti = (sonuc.stdout + " " + sonuc.stderr).lower()
+    if "data: true" in cikti:
         return True, "ONAYLANDI"
-    if "data: false" in stdout_kucuk:
+    if "data: false" in cikti:
         return False, "REDDEDILDI(data: false)"
-    birlesik = (sonuc.stdout + " " + sonuc.stderr).strip().replace("\n", " ")
-    return False, "YANIT_YOK_VEYA_TIMEOUT: " + birlesik
+    return False, "YANIT_YOK_VEYA_TIMEOUT: " + cikti.strip().replace("\n", " ")
 
 
 def set_pose_gonder(baglanti, dunya_adi, model_adi, x, y, z, yaw_rad, timeout_ms, subprocess_timeout_sn):
@@ -402,19 +460,16 @@ def set_pose_gonder(baglanti, dunya_adi, model_adi, x, y, z, yaw_rad, timeout_ms
 
 
 def on_dogrulama(baglanti, p, plan):
-    """Başlangıç pozunu gönderip servisin gerçekten cevap verdiğini doğrular."""
     son_mesaj = "hiç deneme yapılmadı"
-    toplam_deneme = p["on_dogrulama_deneme_sayisi"]
-    for deneme_no in range(1, toplam_deneme + 1):
+    for deneme in range(p["on_dogrulama_deneme_sayisi"]):
         ok, mesaj = set_pose_gonder(
             baglanti, p["dunya_adi"], p["hedef_model_adi"],
             plan["x0"], plan["y0"], plan["z"], plan["yaw0_rad"],
             p["servis_timeout_ms"], p["cli_subprocess_timeout_sn"])
         if ok:
-            return True, "Ön doğrulama başarılı (deneme " + str(deneme_no) + "/" + str(toplam_deneme) + ")"
+            return True, "Ön doğrulama başarılı (deneme " + str(deneme) + ")"
         son_mesaj = mesaj
-        if deneme_no < toplam_deneme:
-            time.sleep(p["on_dogrulama_bekleme_sn"])
+        time.sleep(p["on_dogrulama_bekleme_sn"])
     return False, "Ön doğrulama başarısız: " + son_mesaj
 
 
@@ -444,9 +499,6 @@ def iletisim_kur_ve_dene(p, plan):
     return False, "Hiçbir yöntemle set_pose servisi doğrulanamadı (Gazebo çalışıyor mu? dünya/model adı doğru mu?)"
 
 
-# --------------------------------------------------------------------------
-# CSV
-# --------------------------------------------------------------------------
 def csv_ac(yol, kolonlar):
     try:
         dosya = open(yol, "w", newline="", encoding="utf-8")
@@ -469,9 +521,12 @@ def csv_satir_olustur(kolonlar, epoch, elapsed, durum, sonuc_metni):
         "vx": durum["vx"], "vy": durum["vy"], "hiz_mps": durum["hiz_mps"],
         "set_pose_sonuc": sonuc_metni,
     }
-    kolon_ok, kolon_mesaj = csv_kolonlari_dogrula(kolonlar)
-    if not kolon_ok:
-        return False, kolon_mesaj
+    eksik = [ad for ad in degerler if ad not in kolonlar]
+    if eksik:
+        return False, "csv_kolonlar içinde eksik sütun(lar): " + ", ".join(eksik)
+    bilinmeyen = [ad for ad in kolonlar if ad not in degerler]
+    if bilinmeyen:
+        return False, "csv_kolonlar içinde tanınmayan sütun(lar): " + ", ".join(bilinmeyen)
     return True, {ad: degerler[ad] for ad in kolonlar}
 
 
@@ -502,57 +557,40 @@ def csv_kapat(dosya):
     return True, "CSV güvenle kapatıldı"
 
 
-# --------------------------------------------------------------------------
-# Hz istatistikleri
-# --------------------------------------------------------------------------
-def hz_istatistik_hesapla(adim_zamanlari, araliklar, pencere_suresi_sn):
-    if len(araliklar) == 0 or len(adim_zamanlari) == 0:
+def hz_istatistik_hesapla(araliklar, pencere_sn):
+    if len(araliklar) == 0:
         return False, "Hz hesaplamak için yeterli adım yok"
-    if pencere_suresi_sn <= 0:
-        return False, "hz_pencere_suresi_sn > 0 olmalı"
     toplam = sum(araliklar)
     en_uzun = max(araliklar)
     if toplam <= 0 or en_uzun <= 0:
         return False, "Zaman aralıkları geçersiz (<= 0)"
-
-    baslangic = adim_zamanlari[0]
-    tam_pencere_sayisi = int((adim_zamanlari[-1] - baslangic) / pencere_suresi_sn)
-    if tam_pencere_sayisi == 0:
-        return False, "Toplam çalışma süresi Hz pencere süresinden kısa; saniyelik Hz doğrulanamadı"
-
-    sayaclar = [0] * tam_pencere_sayisi
-    for zaman in adim_zamanlari:
-        indeks = int((zaman - baslangic) / pencere_suresi_sn)
-        if 0 <= indeks < tam_pencere_sayisi:
-            sayaclar[indeks] += 1
-
-    return True, {
-        "ortalama_hz": len(araliklar) / toplam,
-        "min_saniyelik_hz": min(sayaclar) / pencere_suresi_sn,
-        "en_dusuk_anlik_hz": 1.0 / en_uzun,
-        "tam_pencere_sayisi": tam_pencere_sayisi,
-    }
+    ani_minimum = 1.0 / en_uzun
+    minimum = ani_minimum
+    if pencere_sn is not None:
+        sayac = {}
+        kumulatif = 0.0
+        for aralik in araliklar:
+            kumulatif += aralik
+            indeks = int(kumulatif // pencere_sn)
+            sayac[indeks] = sayac.get(indeks, 0) + 1
+        tam_pencereler = [adet for indeks, adet in sayac.items() if indeks < max(sayac)]
+        if len(tam_pencereler) > 0:
+            minimum = min(tam_pencereler) / pencere_sn
+    return True, {"ortalama_hz": len(araliklar) / toplam, "minimum_hz": minimum, "ani_minimum_hz": ani_minimum}
 
 
 def hz_dogrula(istatistik, min_kabul_hz, ondalik):
     ort = round(istatistik["ortalama_hz"], ondalik)
-    min_sn = round(istatistik["min_saniyelik_hz"], ondalik)
-    anlik = round(istatistik["en_dusuk_anlik_hz"], ondalik)
+    mn = round(istatistik["minimum_hz"], ondalik)
     esik = round(min_kabul_hz, ondalik)
-    ozet = (
-        "ortalama=" + str(ort) + " Hz, min_saniyelik=" + str(min_sn)
-        + " Hz (" + str(istatistik["tam_pencere_sayisi"]) + " tam pencere), "
-        + "en_dusuk_anlik=" + str(anlik) + " Hz (eşik=" + str(esik) + " Hz)"
-    )
-    if istatistik["ortalama_hz"] < min_kabul_hz or istatistik["min_saniyelik_hz"] < min_kabul_hz:
-        return False, "GÜNCELLEME FREKANSI YETERSİZ: " + ozet
-    return True, "Frekans yeterli: " + ozet
+    if istatistik["ortalama_hz"] < min_kabul_hz or istatistik["minimum_hz"] < min_kabul_hz:
+        return False, ("GÜNCELLEME FREKANSI YETERSİZ: ortalama=" + str(ort) + " Hz, minimum=" + str(mn)
+                       + " Hz, kabul edilebilir en düşük=" + str(esik) + " Hz")
+    return True, ("Frekans yeterli: ortalama=" + str(ort) + " Hz, minimum=" + str(mn)
+                  + " Hz (eşik " + str(esik) + " Hz)")
 
 
-# --------------------------------------------------------------------------
-# Ana hareket döngüsü
-# --------------------------------------------------------------------------
-def hareket_dongusu(baglanti, plan, p, csv_dosya, csv_yazici):
+def hareket_dongusu(baglanti, plan, p, csv_dosya, csv_yazici, tetik_yolu, tetik_timeout_sn, kesme):
     adim_suresi = 1.0 / p["guncelleme_hz"]
     ondalik = p["ondalik_hane"]
     adim_zamanlari = []
@@ -563,25 +601,37 @@ def hareket_dongusu(baglanti, plan, p, csv_dosya, csv_yazici):
     t0 = time.monotonic()
     hedef_zaman = t0
     bitti = False
-    rapor = {
-        "adim_sayisi": 0,
-        "basarisiz_adim_sayisi": 0,
-        "adim_zamanlari": adim_zamanlari,
-        "araliklar": araliklar,
-        "gecen_sure_sn": 0.0,
-    }
+    hareket_t0 = t0 if tetik_yolu is None else None
+    rapor = {"adim_sayisi": 0, "basarisiz_adim_sayisi": 0, "araliklar": araliklar, "gecen_sure_sn": 0.0,
+             "kesildi": False, "tetiklendi": tetik_yolu is None}
 
     try:
-        while not bitti:
+        while not bitti and not kesme["istendi"]:
             simdi = time.monotonic()
             t = simdi - t0
             rapor["gecen_sure_sn"] = t
-            if t > p["maksimum_calisma_timeout_sn"]:
-                print("[HATA] maksimum_calisma_timeout_sn aşıldı; döngü güvenli şekilde kırıldı")
-                return False, rapor
             epoch = time.time()
 
-            ok, durum = hedef_durumu_hesapla(t, plan)
+            if hareket_t0 is None:
+                ok, var = tetik_var_mi(tetik_yolu)
+                if not ok:
+                    print("[HATA] " + str(var))
+                    return False, rapor
+                if var:
+                    hareket_t0 = simdi
+                    rapor["tetiklendi"] = True
+                    print("[TETIK] Tetik dosyası bulundu, platform hareketi başlıyor (t=" + str(round(t, ondalik)) + " s)")
+                elif t > tetik_timeout_sn:
+                    print("[HATA] tetik_bekleme_timeout_sn aşıldı; tetik gelmedi")
+                    return False, rapor
+            if hareket_t0 is None:
+                ok, durum = bekliyor_durumu(plan)
+            else:
+                hareket_t = simdi - hareket_t0
+                if hareket_t > p["maksimum_calisma_timeout_sn"]:
+                    print("[HATA] maksimum_calisma_timeout_sn aşıldı; döngü güvenli şekilde kırıldı")
+                    return False, rapor
+                ok, durum = hedef_durumu_hesapla(hareket_t, plan)
             if not ok:
                 print("[HATA] Hedef durumu hesaplanamadı: " + str(durum))
                 return False, rapor
@@ -630,8 +680,6 @@ def hareket_dongusu(baglanti, plan, p, csv_dosya, csv_yazici):
                       + " yaw=" + str(round(durum["yaw_rad"], ondalik)) + " set_pose=" + sonuc_metni)
 
             bitti = durum["bitti"]
-            if bitti:
-                break
 
             hedef_zaman += adim_suresi
             kalan = hedef_zaman - time.monotonic()
@@ -643,43 +691,70 @@ def hareket_dongusu(baglanti, plan, p, csv_dosya, csv_yazici):
         print("[UYARI] Kullanıcı tarafından kesildi (Ctrl+C)")
         return False, rapor
 
+    if kesme["istendi"] and not bitti:
+        rapor["kesildi"] = True
+        print("[UYARI] Sinyal alındı (" + str(kesme["sinyal"]) + "); döngüden temiz çıkılıyor")
     rapor["basarisiz_adim_sayisi"] = len(basarisiz)
     return True, rapor
 
 
-# --------------------------------------------------------------------------
-# main
-# --------------------------------------------------------------------------
 def main():
-    ok, ayar_yolu = komut_satiri_oku()
+    ok, komut = komut_satiri_oku()
     if not ok:
         print("[HATA] Komut satırı okunamadı")
         return False
+    if komut["sabit"] and komut["senaryo"] == "kayip":
+        print("[HATA] --sabit ile --senaryo kayip birlikte kullanılamaz")
+        return False
 
-    ok, ham = ayar_oku(ayar_yolu)
+    kesme = {"istendi": False, "sinyal": None}
+    ok, mesaj = sinyal_yakalayici_kur(kesme)
+    if not ok:
+        print("[HATA] " + mesaj)
+        return False
+
+    ok, ham = ayar_oku(komut["ayar"])
     if not ok:
         print("[HATA] " + str(ham))
         return False
 
-    ok, p = ayar_coz_ve_dogrula(ham)
+    ok, p = ayar_coz_ve_dogrula(ham, komut["sabit"], komut["senaryo"] == "kayip")
     if not ok:
         print("[HATA] " + str(p))
         return False
 
-    ok, plan = yol_planla(p)
+    if komut["senaryo"] == "kayip":
+        ok, mesaj = kayip_senaryosu_ayar_dogrula(ham.get("kayip_senaryosu"), ham["zamanlama"])
+        if not ok:
+            print("[HATA] " + mesaj)
+            return False
+        ok, plan = kayip_yol_planla(p, ham["kayip_senaryosu"])
+    else:
+        ok, plan = yol_planla(p, komut["sabit"])
     if not ok:
         print("[HATA] Yol planlanamadı: " + str(plan))
         return False
 
-    print("[BILGI] Mod=" + plan["mod"] + " hiz_mps=" + str(p["hiz_mps"])
+    print("[BILGI] Senaryo=" + komut["senaryo"] + " Mod=" + plan["mod"] + " hiz_mps=" + str(plan["hiz"])
           + " planlanan toplam süre=" + str(round(plan["toplam_sure_sn"], p["ondalik_hane"])) + " s")
     if plan["toplam_sure_sn"] > p["maksimum_calisma_timeout_sn"]:
         print("[HATA] Planlanan süre maksimum_calisma_timeout_sn değerini aşıyor; ayarlar.json'ı düzeltin")
         return False
 
+    tetik_timeout_sn = None
+    if komut["tetik"] is not None:
+        ok, mesaj = senkron_ayar_dogrula(ham.get("senkron"))
+        if not ok:
+            print("[HATA] " + mesaj)
+            return False
+        tetik_timeout_sn = ham["senkron"]["tetik_bekleme_timeout_sn"]
+
     ok, baglanti = iletisim_kur_ve_dene(p, plan)
     if not ok:
         print("[HATA] " + str(baglanti))
+        return False
+    if kesme["istendi"]:
+        print("[UYARI] Başlamadan önce sonlandırma sinyali alındı; çıkılıyor")
         return False
 
     ok, csv_tutamac = csv_ac(p["csv_dosyasi"], p["csv_kolonlar"])
@@ -691,7 +766,7 @@ def main():
     dongu_ok = False
     rapor = None
     try:
-        dongu_ok, rapor = hareket_dongusu(baglanti, plan, p, csv_dosya, csv_yazici)
+        dongu_ok, rapor = hareket_dongusu(baglanti, plan, p, csv_dosya, csv_yazici, komut["tetik"], tetik_timeout_sn, kesme)
     except Exception as hata:
         print("[HATA] Beklenmeyen istisna: " + str(hata))
         dongu_ok = False
@@ -709,13 +784,16 @@ def main():
     print("  Gönderilen adım sayısı : " + str(rapor["adim_sayisi"]))
     print("  Başarısız set_pose     : " + str(rapor["basarisiz_adim_sayisi"]))
     print("  Geçen süre (sn)        : " + str(round(rapor["gecen_sure_sn"], p["ondalik_hane"])))
+    if komut["tetik"] is not None:
+        print("  Tetiklendi             : " + str(rapor["tetiklendi"]))
+    if rapor["kesildi"]:
+        print("  Sinyal ile temiz çıkış : True (kayıt güvenle kapatıldı)")
 
     if rapor["basarisiz_adim_sayisi"] > 0:
         print("[HATA] set_pose çağrılarının hepsi doğrulanamadı -> doğrulama BAŞARISIZ")
         sonuc = False
 
-    ok, istatistik = hz_istatistik_hesapla(
-        rapor["adim_zamanlari"], rapor["araliklar"], p["hz_pencere_suresi_sn"])
+    ok, istatistik = hz_istatistik_hesapla(rapor["araliklar"], p["hz_pencere_suresi_sn"])
     if not ok:
         print("[HATA] " + str(istatistik))
         sonuc = False
