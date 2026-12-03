@@ -5,3 +5,14 @@ __pycache__/
 gorev_ozet.json
 hedef_hareket.log
 hedef_tetik.flag
+!sunum/
+!sunum/**
+
+!sunum/
+!sunum/**
+
+!sunum/
+!sunum/**
+
+!sunum/
+!sunum/**

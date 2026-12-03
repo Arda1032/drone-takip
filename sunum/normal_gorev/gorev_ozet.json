@@ -1,0 +1,90 @@
+{
+  "metrikler": {
+    "toplam_sure_sn": 87.15519979999954,
+    "adim_sayisi": 1234,
+    "ortalama_hz": 20.004759108486216,
+    "min_hiz_komut_hz": 10.0,
+    "hz_yeterli": true,
+    "tespit_orani_yuzde": 63.53322528363047,
+    "ucgen_ret_gozlemi": 528.0,
+    "eslesmeyen_satir": 0,
+    "telemetri_yok_satir": 0,
+    "durum_gecisleri": [
+      {
+        "elapsed_sn": 37.5829718469995,
+        "kimden": "TARAMA",
+        "kime": "TAKIP"
+      },
+      {
+        "elapsed_sn": 71.28293354199923,
+        "kimden": "TAKIP",
+        "kime": "SON_ORTALAMA"
+      },
+      {
+        "elapsed_sn": 76.63295775400002,
+        "kimden": "SON_ORTALAMA",
+        "kime": "INIS"
+      }
+    ],
+    "durum_sureleri_sn": {
+      "TARAMA": 22.600103205999403,
+      "TAKIP": 33.69996169499973,
+      "SON_ORTALAMA": 5.35002421200079
+    },
+    "alcak_takip": {
+      "adim_sayisi": 160,
+      "eslesen_adim_sayisi": 160,
+      "gercek_yatay_hata_m": {
+        "ortalama": 0.4685620122453848,
+        "rms": 0.4989642761985213,
+        "maks": 0.8017439292783665,
+        "adet": 160
+      },
+      "kamera_yatay_hata_m": {
+        "ortalama": 0.39803205713155165,
+        "rms": 0.4093344011913969,
+        "maks": 0.561256763675475,
+        "adet": 160
+      },
+      "kestirici_hiz_hatasi_ortalama_mps": 0.11256290052752196
+    },
+    "kamera_vs_gercek_fark_m": {
+      "ortalama": 0.1703083952094071,
+      "rms": 0.21545001365617025,
+      "maks": 0.6849530363519789,
+      "adet": 784
+    },
+    "inis": {
+      "inis_dx_m": 0.014614105224609375,
+      "inis_dy_m": 0.004180908203125001,
+      "inis_dx_dunya_dogu_m": -0.004180908203125,
+      "inis_dy_dunya_kuzey_m": 0.014614105224609375,
+      "inis_merkez_hatasi_m": 0.015200396867151625,
+      "platform_icinde": true,
+      "inis_hatasi_esik_altinda": true,
+      "son_irtifa_m": 0.20999999344348907,
+      "inis_elapsed_sn": 87.15519979999954,
+      "drone_n": -15.98538589477539,
+      "drone_e": 34.995819091796875,
+      "platform_n": -16.0,
+      "platform_e": 35.0,
+      "platform_yaw_rad": 1.5707963267948966,
+      "platform_eslesme_tipi": "uzatma"
+    },
+    "inis_hata_mesaji": null
+  },
+  "kriterler": {
+    "hz_yeterli": true,
+    "inis_disarm_mevcut": true,
+    "platform_icinde": true,
+    "inis_hatasi_esik_altinda": true,
+    "alcak_takip_metrigi_var": true,
+    "grafikler_yazildi": true,
+    "ozet_json_yazildi": true
+  },
+  "basarili": true,
+  "dosyalar": {
+    "hedef_csv": "hedef_gercek.csv",
+    "gorev_csv": "gorev_kaydi.csv"
+  }
+}
