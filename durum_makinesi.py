@@ -2,7 +2,7 @@
 """
 durum_makinesi.py - TARAMA / TAKIP / KAYIP_KURTARMA / SON_ORTALAMA / INIS durum yönetimi,
 çift kriterli platform durma tespiti ve LAND + disarm doğrulaması.
-Tüm sayısal değerler ayarlar.json'dan parametre olarak gelir. Tüm fonksiyonlar bool veya (bool, veri) döner.
+Ayarlar main.py sabitlerinden sözlük olarak gelir. Tüm fonksiyonlar bool veya (bool, veri) döner.
 """
 
 import math
@@ -11,12 +11,15 @@ import time
 import baglanti as b
 import takip as t
 
+_ONDALIK = 3
+
 
 def inis_ayar_dogrula(inis_ayar, takip_ayar, ucus_ayar):
     pozitif = [
         "durma_hiz_esigi_mps", "durma_konum_yaricap_m", "durma_onay_suresi_sn",
-        "durma_bozulma_mesafesi_m", "durma_bozulma_hiz_mps", "kisa_kayip_suresi_sn", "arama_timeout_sn",
-        "arama_maks_irtifa_m", "arama_yukselme_hizi_mps", "son_yaklasma_irtifasi_m", "son_irtifa_bant_m",
+        "durma_bozulma_mesafesi_m", "durma_bozulma_hiz_mps", "tahmini_takip_suresi_sn",
+        "arama_timeout_sn", "arama_yukselme_m", "arama_maks_irtifa_m", "arama_yukselme_hizi_mps",
+        "son_yaklasma_irtifasi_m", "son_irtifa_bant_m",
         "son_kp_yatay", "son_kp_dikey", "son_alcalma_hata_m", "son_alcalma_hizi_mps",
         "inis_yatay_tolerans_m", "inis_maks_drone_hizi_mps", "inis_onay_suresi_sn", "inis_oncesi_fren_sn",
         "inis_timeout_sn", "inis_maks_son_irtifa_m", "gorev_timeout_sn", "telemetri_kayip_timeout_sn",
@@ -26,7 +29,7 @@ def inis_ayar_dogrula(inis_ayar, takip_ayar, ucus_ayar):
     pozitif_tam = ["yeniden_yakalama_adim", "gorev_maks_adim", "ilerleme_log_aralik_adim"]
 
     if not (isinstance(inis_ayar, dict) and isinstance(takip_ayar, dict) and isinstance(ucus_ayar, dict)):
-        return False, "'inis_gorevi', 'takip' ve 'ucus' bölümleri JSON nesnesi olmalı"
+        return False, "'inis_gorevi', 'takip' ve 'ucus' bölümleri sözlük olmalı"
     for ad in pozitif:
         if not (ad in inis_ayar and b.sayi_mi(inis_ayar[ad]) and inis_ayar[ad] > 0):
             return False, "inis_gorevi." + ad + " eksik/hatalı (pozitif sayı)"
@@ -36,8 +39,6 @@ def inis_ayar_dogrula(inis_ayar, takip_ayar, ucus_ayar):
     for ad in pozitif_tam:
         if not (ad in inis_ayar and b.tam_sayi_mi(inis_ayar[ad]) and inis_ayar[ad] > 0):
             return False, "inis_gorevi." + ad + " eksik/hatalı (pozitif tam sayı)"
-    if not (b.tam_sayi_mi(inis_ayar.get("ondalik_hane")) and inis_ayar["ondalik_hane"] >= 0):
-        return False, "inis_gorevi.ondalik_hane eksik/hatalı (negatif olmayan tam sayı)"
     if not (isinstance(inis_ayar.get("inis_modu"), str) and len(inis_ayar["inis_modu"]) > 0):
         return False, "inis_gorevi.inis_modu eksik/hatalı (metin)"
     if not isinstance(inis_ayar.get("kayip_test_aktif"), bool):
@@ -58,8 +59,8 @@ def inis_ayar_dogrula(inis_ayar, takip_ayar, ucus_ayar):
          "son_olu_bant_m, inis_yatay_tolerans_m değerini aşamaz"),
         (inis_ayar["arama_maks_irtifa_m"] >= takip_ayar["takip_irtifasi_m"],
          "arama_maks_irtifa_m, takip.takip_irtifasi_m değerinden küçük olamaz"),
-        (inis_ayar["kisa_kayip_suresi_sn"] < inis_ayar["arama_timeout_sn"],
-         "kisa_kayip_suresi_sn, arama_timeout_sn değerinden küçük olmalı"),
+        (inis_ayar["tahmini_takip_suresi_sn"] < inis_ayar["arama_timeout_sn"],
+         "tahmini_takip_suresi_sn, arama_timeout_sn değerinden küçük olmalı"),
         (inis_ayar["arama_yukselme_hizi_mps"] <= ucus_ayar["maks_yukselme_hizi_mps"],
          "arama_yukselme_hizi_mps, ucus.maks_yukselme_hizi_mps değerini aşamaz"),
         (inis_ayar["son_alcalma_hizi_mps"] <= ucus_ayar["maks_alcalma_hizi_mps"],
@@ -77,7 +78,7 @@ def inis_ayar_dogrula(inis_ayar, takip_ayar, ucus_ayar):
 
 def tarama_ayar_dogrula(tarama_ayar, takip_ayar, ucus_ayar):
     if not (isinstance(tarama_ayar, dict) and isinstance(takip_ayar, dict) and isinstance(ucus_ayar, dict)):
-        return False, "'tarama', 'takip' ve 'ucus' bölümleri JSON nesnesi olmalı"
+        return False, "'tarama', 'takip' ve 'ucus' bölümleri sözlük olmalı"
     if not isinstance(tarama_ayar.get("aktif"), bool):
         return False, "tarama.aktif eksik/hatalı (bool)"
     for ad in ("irtifa_m", "hiz_mps", "kp_yatay", "kp_dikey", "varis_tolerans_m"):
@@ -110,7 +111,9 @@ def durum_olustur(tarama_ayar):
         "durum": "TARAMA" if tarama_ayar["aktif"] else "TAKIP", "gecmis": [],
         "wp_indeks": 0, "tarama_tespit_sayaci": 0, "tetik_gonderildi": False,
         "cipa_n": None, "cipa_e": None, "cipa_t": None,
-        "kayip_baslangic": None, "yeniden_yakalama_sayaci": 0, "inis_onay_baslangic": None,
+        "kayip_baslangic": None, "kayip_hedef_irtifa_m": None,
+        "kayip_vn": 0.0, "kayip_ve": 0.0,
+        "yeniden_yakalama_sayaci": 0, "inis_onay_baslangic": None,
     }
 
 
@@ -128,13 +131,29 @@ def gecis_yap(dm, yeni, simdi, mesaj):
     return True, eski + " -> " + yeni + " (" + mesaj + ")"
 
 
-def kayba_gec(dm, simdi, neden, sonuc):
+def kayba_gec(dm, ctx, inis_ayar, neden, sonuc):
+    simdi = ctx["simdi"]
     ok, mesaj = gecis_yap(dm, "KAYIP_KURTARMA", simdi, neden)
     if not ok:
         return False, mesaj
     dm["kayip_baslangic"] = simdi
+    dm["kayip_hedef_irtifa_m"] = min(
+        ctx["telem"]["irtifa_m"] + inis_ayar["arama_yukselme_m"],
+        inis_ayar["arama_maks_irtifa_m"],
+    )
+    kest = ctx["kestirim"]
+    if (isinstance(kest, dict) and kest.get("ff_hazir") is True
+            and b.sayi_mi(kest.get("hedef_vn")) and b.sayi_mi(kest.get("hedef_ve"))):
+        dm["kayip_vn"] = kest["hedef_vn"]
+        dm["kayip_ve"] = kest["hedef_ve"]
+    else:
+        dm["kayip_vn"] = 0.0
+        dm["kayip_ve"] = 0.0
     dm["yeniden_yakalama_sayaci"] = 0
     dm["inis_onay_baslangic"] = None
+    sonuc["vn"] = dm["kayip_vn"]
+    sonuc["ve"] = dm["kayip_ve"]
+    sonuc["vd"] = 0.0
     sonuc["gecis_mesaji"] = mesaj
     sonuc["neden"] = neden
     return True, mesaj
@@ -145,6 +164,9 @@ def takibe_don(dm, simdi, neden, sonuc):
     if not ok:
         return False, mesaj
     dm["kayip_baslangic"] = None
+    dm["kayip_hedef_irtifa_m"] = None
+    dm["kayip_vn"] = 0.0
+    dm["kayip_ve"] = 0.0
     dm["yeniden_yakalama_sayaci"] = 0
     dm["inis_onay_baslangic"] = None
     ok, cipa_mesaj = cipa_sifirla(dm)
@@ -162,9 +184,8 @@ def takip_komutu(ctx, takip_ayar, sonuc):
     sonuc["vn"] = komut["vn"]
     sonuc["ve"] = komut["ve"]
     sonuc["vd"] = komut["vd"]
-    ondalik = takip_ayar["ondalik_hane"]
     etiket = "ALCALIYOR" if komut.get("alcaliyor") else "TAKIP"
-    sonuc["neden"] = etiket + " hedef_hiz=" + str(round(ctx["kestirim"]["hedef_hiz_mps"], ondalik))
+    sonuc["neden"] = etiket + " hedef_hiz=" + str(round(ctx["kestirim"]["hedef_hiz_mps"], _ONDALIK))
     return True, komut
 
 
@@ -201,7 +222,6 @@ def durma_kontrol_et(dm, olcum_n, olcum_e, kestirim, simdi, inis_ayar):
 
 def adim_tarama(dm, ctx, tarama_ayar, takip_ayar, sonuc):
     simdi = ctx["simdi"]
-    ondalik = takip_ayar["ondalik_hane"]
     if ctx["tespit_var"]:
         dm["tarama_tespit_sayaci"] += 1
     else:
@@ -244,7 +264,7 @@ def adim_tarama(dm, ctx, tarama_ayar, takip_ayar, sonuc):
             ve = ve * oran
         sonuc["vn"] = vn
         sonuc["ve"] = ve
-        sonuc["neden"] = "TARAMA_WP(" + str(dm["wp_indeks"]) + ") mesafe=" + str(round(mesafe, ondalik)) + "m"
+        sonuc["neden"] = "TARAMA_WP(" + str(dm["wp_indeks"]) + ") mesafe=" + str(round(mesafe, _ONDALIK)) + "m"
     if dm["wp_indeks"] >= tarama_ayar["tetik_wp_indeksi"] and not dm["tetik_gonderildi"]:
         dm["tetik_gonderildi"] = True
         sonuc["tetik_gonder"] = True
@@ -253,9 +273,8 @@ def adim_tarama(dm, ctx, tarama_ayar, takip_ayar, sonuc):
 
 def adim_takip(dm, ctx, inis_ayar, takip_ayar, sonuc):
     simdi = ctx["simdi"]
-    ondalik = inis_ayar["ondalik_hane"]
     if not ctx["tespit_var"]:
-        ok, mesaj = kayba_gec(dm, simdi, "HEDEF_YOK", sonuc)
+        ok, mesaj = kayba_gec(dm, ctx, inis_ayar, "HEDEF_YOK", sonuc)
         return ok, mesaj
     ok, komut = takip_komutu(ctx, takip_ayar, sonuc)
     if not ok:
@@ -267,12 +286,12 @@ def adim_takip(dm, ctx, inis_ayar, takip_ayar, sonuc):
         if not ok:
             return False, durma
         if durma["sure_sn"] > 0:
-            sonuc["neden"] = "DURMA_BIRIKIYOR(" + str(round(durma["sure_sn"], ondalik)) + " sn)"
+            sonuc["neden"] = "DURMA_BIRIKIYOR(" + str(round(durma["sure_sn"], _ONDALIK)) + " sn)"
         if durma["durdu"]:
             ok, mesaj = gecis_yap(
                 dm, "SON_ORTALAMA", simdi,
-                "PLATFORM_DURDU(cipa=" + str(round(durma["cipa_n"], ondalik)) + ","
-                + str(round(durma["cipa_e"], ondalik)) + ")")
+                "PLATFORM_DURDU(cipa=" + str(round(durma["cipa_n"], _ONDALIK)) + ","
+                + str(round(durma["cipa_e"], _ONDALIK)) + ")")
             if not ok:
                 return False, mesaj
             dm["inis_onay_baslangic"] = None
@@ -287,7 +306,6 @@ def adim_takip(dm, ctx, inis_ayar, takip_ayar, sonuc):
 
 def adim_kayip(dm, ctx, inis_ayar, takip_ayar, sonuc):
     simdi = ctx["simdi"]
-    ondalik = inis_ayar["ondalik_hane"]
     if ctx["tespit_var"]:
         dm["yeniden_yakalama_sayaci"] += 1
         if dm["yeniden_yakalama_sayaci"] >= inis_ayar["yeniden_yakalama_adim"]:
@@ -305,15 +323,25 @@ def adim_kayip(dm, ctx, inis_ayar, takip_ayar, sonuc):
     dm["yeniden_yakalama_sayaci"] = 0
     if dm["kayip_baslangic"] is None:
         dm["kayip_baslangic"] = simdi
+    if dm["kayip_hedef_irtifa_m"] is None:
+        dm["kayip_hedef_irtifa_m"] = min(
+            ctx["telem"]["irtifa_m"] + inis_ayar["arama_yukselme_m"],
+            inis_ayar["arama_maks_irtifa_m"],
+        )
     kayip_sure = simdi - dm["kayip_baslangic"]
-    if kayip_sure <= inis_ayar["kisa_kayip_suresi_sn"]:
-        sonuc["neden"] = "KISA_KAYIP_FREN(" + str(round(kayip_sure, ondalik)) + " sn)"
+    if kayip_sure <= inis_ayar["tahmini_takip_suresi_sn"]:
+        sonuc["vn"] = dm["kayip_vn"]
+        sonuc["ve"] = dm["kayip_ve"]
+        sonuc["vd"] = 0.0
+        sonuc["neden"] = "TAHMINI_TAKIP(" + str(round(kayip_sure, _ONDALIK)) + " sn)"
     elif kayip_sure <= inis_ayar["arama_timeout_sn"]:
-        if ctx["telem"]["irtifa_m"] < inis_ayar["arama_maks_irtifa_m"]:
+        if ctx["telem"]["irtifa_m"] < dm["kayip_hedef_irtifa_m"]:
             sonuc["vd"] = -inis_ayar["arama_yukselme_hizi_mps"]
-            sonuc["neden"] = "ARAMA_YUKSELIYOR(" + str(round(kayip_sure, ondalik)) + " sn)"
+            sonuc["neden"] = ("ARAMA_YUKSELIYOR(" + str(round(kayip_sure, _ONDALIK))
+                              + " sn, hedef_h=" + str(round(dm["kayip_hedef_irtifa_m"], _ONDALIK)) + " m)")
         else:
-            sonuc["neden"] = "ARAMA_TAVANDA_BEKLE(" + str(round(kayip_sure, ondalik)) + " sn)"
+            sonuc["neden"] = ("ARAMA_IRTIFADA_BEKLE(" + str(round(kayip_sure, _ONDALIK))
+                              + " sn, h=" + str(round(dm["kayip_hedef_irtifa_m"], _ONDALIK)) + " m)")
     else:
         sonuc["rtl_gerekli"] = True
         sonuc["neden"] = "ARAMA_TIMEOUT_HEDEF_BULUNAMADI"
@@ -322,9 +350,8 @@ def adim_kayip(dm, ctx, inis_ayar, takip_ayar, sonuc):
 
 def adim_son_ortalama(dm, ctx, inis_ayar, takip_ayar, sonuc):
     simdi = ctx["simdi"]
-    ondalik = inis_ayar["ondalik_hane"]
     if not ctx["tespit_var"]:
-        return kayba_gec(dm, simdi, "SON_ORTALAMADA_HEDEF_YOK", sonuc)
+        return kayba_gec(dm, ctx, inis_ayar, "SON_ORTALAMADA_HEDEF_YOK", sonuc)
     if dm["cipa_n"] is None:
         return False, "SON_ORTALAMA_CIPA_YOK"
 
@@ -333,7 +360,7 @@ def adim_son_ortalama(dm, ctx, inis_ayar, takip_ayar, sonuc):
     mesafe = math.hypot(olcum_n - dm["cipa_n"], olcum_e - dm["cipa_e"])
     hiz_bozuldu = kestirim["ff_hazir"] and kestirim["hedef_hiz_mps"] > inis_ayar["durma_bozulma_hiz_mps"]
     if mesafe > inis_ayar["durma_bozulma_mesafesi_m"] or hiz_bozuldu:
-        ok, mesaj = takibe_don(dm, simdi, "PLATFORM_TEKRAR_HAREKET(mesafe=" + str(round(mesafe, ondalik)) + ")", sonuc)
+        ok, mesaj = takibe_don(dm, simdi, "PLATFORM_TEKRAR_HAREKET(mesafe=" + str(round(mesafe, _ONDALIK)) + ")", sonuc)
         if not ok:
             return False, mesaj
         ok, komut = takip_komutu(ctx, takip_ayar, sonuc)
@@ -368,11 +395,11 @@ def adim_son_ortalama(dm, ctx, inis_ayar, takip_ayar, sonuc):
              and drone_hizi <= inis_ayar["inis_maks_drone_hizi_mps"])
     if not kosul:
         dm["inis_onay_baslangic"] = None
-        sonuc["neden"] = "SON_ORTALAMA(h=" + str(round(irtifa, ondalik)) + ", v=" + str(round(drone_hizi, ondalik)) + ")"
+        sonuc["neden"] = "SON_ORTALAMA(h=" + str(round(irtifa, _ONDALIK)) + ", v=" + str(round(drone_hizi, _ONDALIK)) + ")"
         return True, "SON_ORTALAMA_ADIMI_TAMAM"
     if dm["inis_onay_baslangic"] is None:
         dm["inis_onay_baslangic"] = simdi
-    sonuc["neden"] = "INIS_ONAY_BIRIKIYOR(" + str(round(simdi - dm["inis_onay_baslangic"], ondalik)) + " sn)"
+    sonuc["neden"] = "INIS_ONAY_BIRIKIYOR(" + str(round(simdi - dm["inis_onay_baslangic"], _ONDALIK)) + " sn)"
     if simdi - dm["inis_onay_baslangic"] >= inis_ayar["inis_onay_suresi_sn"]:
         ok, mesaj = gecis_yap(dm, "INIS", simdi, "INIS_KRITERLERI_ONAYLANDI")
         if not ok:

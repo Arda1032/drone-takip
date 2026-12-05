@@ -1,12 +1,11 @@
 # -*- coding: utf-8 -*-
 """
 main.py - TARAMA + tam otonom görev + gorev_kaydi.csv kaydı + canlı kamera penceresi + otomatik platform süreci/tetik.
-Kullanım: python3 main.py [--ayar ayarlar.json] [--senaryo normal|kayip] [--harici-hedef]
+Kullanım: python3 main.py [--senaryo normal|kayip] [--harici-hedef]
 """
 
 import argparse
 import csv
-import json
 import math
 import os
 import signal
@@ -20,31 +19,547 @@ import goruntu as g
 import takip as t
 
 
-def ayar_oku(yol):
-    if not os.path.isfile(yol):
-        return False, "Ayar dosyası bulunamadı: " + yol
-    try:
-        with open(yol, "r", encoding="utf-8") as dosya:
-            veri = json.load(dosya)
-    except (OSError, ValueError) as hata:
-        return False, "Ayar dosyası okunamadı/bozuk: " + str(hata)
-    if not isinstance(veri, dict):
-        return False, "Ayar dosyasının kökü JSON nesnesi olmalı"
-    for bolum in ("mavlink", "ucus", "kamera", "goruntu", "takip", "inis_gorevi", "gorev_kaydi", "tarama", "senkron", "kayit"):
-        if not isinstance(veri.get(bolum), dict):
-            return False, "ayarlar.json'da eksik bölüm: " + bolum
-    return True, veri
+# ==============================================================================
+# 1) MAVLINK
+# ==============================================================================
+# Komut ve COMMAND_ACK için UDP bağlantısı
+MAV_KOMUT_ADRESI = "udpin:127.0.0.1:14550"
+# Telemetri (konum, yönelim, heartbeat) için UDP bağlantısı
+MAV_TELEMETRI_ADRESI = "udpin:127.0.0.1:14551"
+# İlk otopilot heartbeat bekleme süresi (sn)
+MAV_HEARTBEAT_TIMEOUT_SN = 15.0
+# Komut onayı (COMMAND_ACK) bekleme süresi (sn)
+MAV_ACK_TIMEOUT_SN = 5.0
+# Uçuş modu değişimi doğrulama süresi (sn)
+MAV_MOD_DOGRULAMA_TIMEOUT_SN = 10.0
+# Arm işlemi doğrulama süresi (sn)
+MAV_ARM_TIMEOUT_SN = 10.0
+# İlk eksiksiz telemetri seti bekleme süresi (sn)
+MAV_ILK_TELEMETRI_TIMEOUT_SN = 10.0
+# Bekleme döngülerinde yoklama aralığı (sn)
+MAV_BEKLEME_POLL_SN = 0.1
+# Telemetri kuyruğu tek seferde en fazla kaç mesaj temizleyecek
+MAV_MAKS_KUYRUK_ADIMI = 2000
+# Komut kuyruğu tek seferde en fazla kaç mesaj temizleyecek
+MAV_MAKS_KOMUT_KUYRUK_ADIMI = 5000
+# Telemetri verisinin taze sayılacağı en büyük yaş (sn)
+MAV_MAKS_VERI_YASI_SN = 2.5
+# Otopilottan istenen telemetri mesaj aralıkları (mikrosaniye; 50000 us = 20 Hz)
+MAV_MESAJ_ARALIKLARI_US = {"LOCAL_POSITION_NED": 50000, "ATTITUDE": 50000}
+
+
+# ==============================================================================
+# 2) UCUS
+# ==============================================================================
+# Otonom kalkış ve hız kontrolü için uçuş modu
+UCUS_KALKIS_MODU = "GUIDED"
+# Acil eve dönüş modu
+UCUS_RTL_MODU = "RTL"
+# Kalkış irtifasına varış toleransı (m)
+UCUS_IRTIFA_TOLERANS_M = 0.5
+# Kalkışın tamamlanması için azami süre (sn)
+UCUS_KALKIS_TIMEOUT_SN = 30.0
+# Drone'a gönderilebilecek en yüksek yatay hız (m/s)
+UCUS_MAKS_YATAY_HIZ_MPS = 2.2
+# En yüksek yükselme hızı (m/s)
+UCUS_MAKS_YUKSELME_HIZI_MPS = 2.0
+# En yüksek alçalma hızı (m/s)
+UCUS_MAKS_ALCALMA_HIZI_MPS = 1.5
+# Hız komutu gönderme frekansı (Hz)
+UCUS_HIZ_KOMUT_HZ = 20.0
+# Görevin geçerli sayılması için gereken en düşük komut frekansı (Hz)
+UCUS_MIN_HIZ_KOMUT_HZ = 10.0
+# Süreli hız komutunda azami adım sayısı
+UCUS_HIZ_KOMUT_MAKS_ADIM = 1000
+# Süreli hız komutundan sonra gerçek hızın doğrulanıp doğrulanmayacağı
+UCUS_HIZ_DOGRULAMA_AKTIF = True
+# Hız doğrulamasında izin verilen en büyük fark (m/s)
+UCUS_HIZ_DOGRULAMA_TOLERANS_MPS = 0.6
+# RTL ile yere inip disarm olması için azami süre (sn)
+UCUS_RTL_TIMEOUT_SN = 120.0
+# RTL moduna geçiş deneme sayısı
+UCUS_RTL_DENEME_SAYISI = 3
+
+
+# ==============================================================================
+# 3) KAMERA
+# ==============================================================================
+# Gazebo kamera görüntüsü topic adı
+KAMERA_TOPIC = "/world/hareketli_inis/model/iris_with_gimbal/model/gimbal/link/pitch_link/sensor/camera/image"
+# Kamera görüntü genişliği (piksel)
+KAMERA_GENISLIK_PX = 640
+# Kamera görüntü yüksekliği (piksel)
+KAMERA_YUKSEKLIK_PX = 480
+# Kamera yatay görüş açısı (derece; Gazebo iris kamera modelindeki 2.0 rad)
+KAMERA_FOV_YATAY_DEG = math.degrees(2.0)
+# Yatay odak uzaklığı (piksel; genişlik ve yatay FOV'dan hesaplanır)
+KAMERA_FX = KAMERA_GENISLIK_PX / (2.0 * math.tan(math.radians(KAMERA_FOV_YATAY_DEG) / 2.0))
+# Dikey odak uzaklığı (piksel; kare piksel varsayımıyla fx'e eşit)
+KAMERA_FY = KAMERA_FX
+# Görüntü merkezi yatay koordinatı (piksel)
+KAMERA_CX = KAMERA_GENISLIK_PX / 2.0
+# Görüntü merkezi dikey koordinatı (piksel)
+KAMERA_CY = KAMERA_YUKSEKLIK_PX / 2.0
+# İlk kamera karesinin gelmesi için bekleme süresi (sn)
+KAMERA_ILK_KARE_TIMEOUT_SN = 10.0
+# Bir kamera karesinin taze sayılacağı azami yaş (sn)
+KAMERA_MAKS_KARE_YASI_SN = 0.5
+# Kamera bekleme döngüsü yoklama aralığı (sn)
+KAMERA_BEKLEME_POLL_SN = 0.05
+# Hedef platform yüzeyinin yerden yüksekliği (m)
+KAMERA_PLATFORM_YUKSEKLIGI_M = 0.12
+# Piksel->metre dönüşümü için gereken en düşük etkili irtifa (m)
+KAMERA_MIN_ETKILI_IRTIFA_M = 1.0
+# Kamera görüntü eksenlerinden gövde eksenlerine işaret eşlemesi
+KAMERA_ILERI_EKSEN_ISARETI = -1.0
+KAMERA_SAG_EKSEN_ISARETI = 1.0
+# Gimbal stabilize olduğu için roll/pitch telafisinin aktifliği
+KAMERA_ROLL_PITCH_TELAFI_AKTIF = False
+# Kamera ile gövde arasındaki yaw ofseti (derece)
+KAMERA_YAW_OFSET_DEG = 0.0
+
+
+# ==============================================================================
+# 4) GORUNTU
+# ==============================================================================
+# Kırmızı renk HSV alt/üst eşikleri (hue 0 ve 180 çevresinde iki bant)
+GORUNTU_HSV_ALT_1 = [0, 120, 70]
+GORUNTU_HSV_UST_1 = [10, 255, 255]
+GORUNTU_HSV_ALT_2 = [170, 120, 70]
+GORUNTU_HSV_UST_2 = [180, 255, 255]
+# Gürültü temizleme morfoloji çekirdek boyutu (piksel) ve iterasyonları
+GORUNTU_MORFOLOJI_CEKIRDEK_PX = 3
+GORUNTU_MORFOLOJI_ACMA_ITER = 1
+GORUNTU_MORFOLOJI_KAPAMA_ITER = 2
+# Reddedilen kontur raporuna girmek için en küçük alan (piksel^2)
+GORUNTU_RET_RAPOR_MIN_ALAN_PX = 40.0
+# Tek karede raporlanacak en fazla reddedilen kontur sayısı
+GORUNTU_MAKS_REDDEDILEN = 10
+# Kontur alanı için sabit alt ve üst sınırlar (piksel^2)
+GORUNTU_MIN_ALAN_PX = 250.0
+GORUNTU_MAKS_ALAN_PX = 150000.0
+# Hedef kare platformun gerçek kenar uzunluğu (m)
+GORUNTU_HEDEF_KENAR_M = 2.0
+# İrtifaya bağlı beklenen alan için alt/üst kabul çarpanları
+GORUNTU_DINAMIK_ALAN_ALT = 0.35
+GORUNTU_DINAMIK_ALAN_UST = 2.2
+# Çokgen yaklaştırma (approxPolyDP) çevre oranı
+GORUNTU_APPROX_EPSILON = 0.04
+# Şekil kabul eşikleri (doluluk, en-boy oranı, kaplama oranı)
+GORUNTU_MIN_SOLIDITY = 0.85
+GORUNTU_MIN_EN_BOY = 0.7
+GORUNTU_MAKS_EN_BOY = 1.4
+GORUNTU_MIN_EXTENT = 0.75
+# Canlı OpenCV kamera izleme penceresinin açık olup olmayacağı
+GORUNTU_CANLI_PENCERE_AKTIF = True
+
+
+# ==============================================================================
+# 5) TARAMA
+# ==============================================================================
+# Görev başında alan taraması yapılıp yapılmayacağı
+TARAMA_AKTIF = True
+# Tarama uçuş irtifası (m)
+TARAMA_IRTIFA_M = 15.0
+# Tarama sırasında yatay uçuş hızı (m/s)
+TARAMA_HIZ_MPS = 2.0
+# Tarama yatay ve dikey oransal kazançları
+TARAMA_KP_YATAY = 0.6
+TARAMA_KP_DIKEY = 0.5
+# Bir tarama noktasına varıldı sayılma yarıçapı (m)
+TARAMA_VARIS_TOLERANS_M = 1.5
+# Taramadan takibe geçmek için gereken ardışık tespit karesi sayısı
+TARAMA_TESPIT_ONAY_ADIM = 3
+# Platform hareket tetiğinin gönderileceği tarama noktası indeksi
+TARAMA_TETIK_WP_INDEKSI = 2
+# Tarama geçiş noktaları [kuzey_m, dogu_m] (NED)
+TARAMA_NOKTALARI_NED = [[10.0, 0.0], [0.0, 12.0], [-24.0, 12.0], [-24.0, 35.0]]
+
+
+# ==============================================================================
+# 6) TAKIP
+# ==============================================================================
+# Görev başlangıç (kalkış) irtifası (m)
+TAKIP_BASLANGIC_IRTIFASI_M = 15.0
+# Alçak irtifa takip hedef yüksekliği (m)
+TAKIP_IRTIFASI_M = 3.0
+# Takip irtifası kabul bandı (+/- m)
+TAKIP_IRTIFA_BANT_M = 0.4
+# Gimbal aşağı bakış açısı (derece) ve yerleşme bekleme süresi (sn)
+TAKIP_GIMBAL_PITCH_DEG = -90.0
+TAKIP_GIMBAL_YERLESME_SN = 2.0
+# 2D Alpha-Beta hedef hız kestiricisi kazançları
+TAKIP_ALPHA = 0.5
+TAKIP_BETA = 0.15
+# Kestirici en küçük dt ve uzun kopma sonrası sıfırlama eşiği (sn)
+TAKIP_KESTIRICI_MIN_DT_SN = 0.015
+TAKIP_KESTIRICI_SIFIRLAMA_DT_SN = 1.0
+# Kestirilen hedef hızının üst sınırı (m/s)
+TAKIP_MAKS_KESTIRIM_HIZI_MPS = 2.5
+# İleri beslemenin (feedforward) devreye girmesi için en az örnek sayısı
+TAKIP_FF_MIN_ORNEK = 10
+# Yatay oransal kazanç, ileri besleme katsayısı ve ölü bant (m)
+TAKIP_KP_YATAY = 0.5
+TAKIP_KP_FF = 1.0
+TAKIP_OLU_BANT_M = 0.15
+# Dikey kazanç ve huni (kademeli alçalma) parametreleri
+TAKIP_KP_DIKEY = 0.5
+TAKIP_ALCALMA_HIZI_MPS = 1.0
+TAKIP_ALCALMA_MIN_HATA_M = 0.6
+TAKIP_ALCALMA_HATA_IRTIFA_ORANI = 0.15
+# Takip aşamasında hedefin merkezde sayılacağı yatay hata toleransı (m)
+TAKIP_YATAY_TOLERANS_M = 0.5
+# Debug ekran görüntüsü dosya adları
+TAKIP_DEBUG_YUKSEK_DOSYASI = "debug_tespit_yuksek.png"
+TAKIP_DEBUG_ALCAK_DOSYASI = "debug_tespit_alcak.png"
+TAKIP_DEBUG_SON_ALCAK_DOSYASI = "debug_tespit_son_alcak.png"
+
+
+# ==============================================================================
+# 7) INIS VE KAYIP
+# ==============================================================================
+# Platform durma tespiti: hız eşiği (m/s), konum yarıçapı (m) ve onay süresi (sn)
+INIS_DURMA_HIZ_ESIGI_MPS = 0.15
+INIS_DURMA_KONUM_YARICAP_M = 0.25
+INIS_DURMA_ONAY_SURESI_SN = 2.5
+# Platformun tekrar harekete geçtiğini gösteren histerezis eşikleri
+INIS_DURMA_BOZULMA_MESAFESI_M = 0.5
+INIS_DURMA_BOZULMA_HIZ_MPS = 0.35
+# Kayıp kurtarmadan takibe dönmek için gereken ardışık tespit sayısı
+INIS_YENIDEN_YAKALAMA_ADIM = 3
+# Hedef kaybında tahmini takip süresi (sn), toplam arama süresi (sn), +yükselme (m), tavan (m) ve yükselme hızı (m/s)
+INIS_TAHMINI_TAKIP_SURESI_SN = 2.0
+INIS_ARAMA_TIMEOUT_SN = 20.0
+INIS_ARAMA_YUKSELME_M = 5.0
+INIS_ARAMA_MAKS_IRTIFA_M = 25.0
+INIS_ARAMA_YUKSELME_HIZI_MPS = 1.0
+# Son ortalama hedef irtifası (m) ve kabul bandı (+/- m)
+INIS_SON_YAKLASMA_IRTIFASI_M = 2.0
+INIS_SON_IRTIFA_BANT_M = 0.2
+# Son ortalama yatay/dikey kazançlar, ölü bant ve alçalma parametreleri
+INIS_SON_KP_YATAY = 0.5
+INIS_SON_KP_DIKEY = 0.5
+INIS_SON_OLU_BANT_M = 0.08
+INIS_SON_ALCALMA_HATA_M = 0.30
+INIS_SON_ALCALMA_HIZI_MPS = 0.4
+# LAND öncesi son iniş onay kriterleri (hata, drone hızı, onay süresi, fren süresi)
+INIS_YATAY_TOLERANS_M = 0.18
+INIS_MAKS_DRONE_HIZI_MPS = 0.15
+INIS_ONAY_SURESI_SN = 1.5
+INIS_ONCESI_FREN_SN = 1.0
+# Otopilot iniş modu, iniş zaman aşımı (sn) ve disarm son irtifa eşiği (m)
+INIS_MODU = "LAND"
+INIS_TIMEOUT_SN = 45.0
+INIS_MAKS_SON_IRTIFA_M = 0.6
+# Genel görev güvenlik sınırları ve telemetri kopma zaman aşımı
+GOREV_TIMEOUT_SN = 300.0
+GOREV_MAKS_ADIM = 8000
+GOREV_TELEMETRI_KAYIP_TIMEOUT_SN = 2.0
+# İsteğe bağlı yapay görüntü kesintisi testi ayarları
+KAYIP_TEST_AKTIF = False
+KAYIP_TEST_GECIKME_SN = 5.0
+KAYIP_TEST_SURE_SN = 1.5
+# Görev döngüsünde kaç adımda bir terminal logu yazılacağı
+GOREV_LOG_ARALIK_ADIM = 40
+
+
+# ==============================================================================
+# 8) HEDEF HAREKET VE SENKRON
+# ==============================================================================
+# Gazebo dünya ve hareketli platform model adları
+DUNYA_ADI = "hareketli_inis"
+HEDEF_MODEL_ADI = "hedef_kare_platform"
+# Platform başlangıç konumu (Gazebo ENU, m) ve yönelimi (derece)
+HEDEF_BASLANGIC_X = 5.0
+HEDEF_BASLANGIC_Y = -26.0
+HEDEF_BASLANGIC_Z = 0.1
+HEDEF_BASLANGIC_YAW_DEG = 0.0
+# Normal senaryo yörünge parametreleri (hız, düz mesafe, yay yarıçapı/açısı, yön, bekleme)
+HEDEF_HIZ_MPS = 1.0
+HEDEF_DUZ_MESAFE_M = 20.0
+HEDEF_YAY_YARICAP_M = 10.0
+HEDEF_YAY_ACISI_DEG = 90.0
+HEDEF_SOLA_DONUS = True
+HEDEF_SABIT_SURE_SN = 30.0
+HEDEF_DURDUKTAN_SONRA_BEKLEME_SN = 5.0
+# Kayıp senaryosu (ön takip + yüksek hızlı kaçış) parametreleri
+KAYIP_ON_TAKIP_AKTIF = True
+KAYIP_ON_TAKIP_HIZ_MPS = 1.0
+KAYIP_ON_TAKIP_SURE_SN = 28.0
+KAYIP_KACIS_HIZ_MPS = 3.0
+KAYIP_KACIS_MESAFE_M = 120.0
+KAYIP_KACIS_YON_DEG = 0.0
+# Platform hareket döngüsü frekans ve zaman aşımı ayarları
+HEDEF_GUNCELLEME_HZ = 20.0
+HEDEF_MIN_HZ = 10.0
+HEDEF_HZ_PENCERE_SN = 1.0
+HEDEF_MAKS_CALISMA_TIMEOUT_SN = 180.0
+HEDEF_SERVIS_TIMEOUT_MS = 200
+HEDEF_MAKS_ARDISIK_HATA = 5
+HEDEF_ON_DOGRULAMA_DENEME = 10
+HEDEF_ON_DOGRULAMA_BEKLEME_SN = 0.5
+HEDEF_ILETISIM_YONTEMI = "otomatik"
+HEDEF_CLI_TIMEOUT_SN = 5.0
+HEDEF_LOG_ARALIK_ADIM = 20
+# Drone ile platform alt süreci arasındaki tetik ve süreç yönetimi ayarları
+SENKRON_TETIK_DOSYASI = "hedef_tetik.flag"
+SENKRON_TETIK_TIMEOUT_SN = 90.0
+SENKRON_ALT_SUREC_HAZIR_TIMEOUT_SN = 15.0
+SENKRON_ALT_SUREC_KAPANIS_TIMEOUT_SN = 5.0
+SENKRON_ALT_SUREC_POLL_SN = 0.1
+SENKRON_HEDEF_SCRIPT = "hedef_hareket.py"
+SENKRON_ALT_SUREC_LOG = "hedef_hareket.log"
+
+
+# ==============================================================================
+# 9) KAYIT VE ANALIZ
+# ==============================================================================
+# Yer-gerçeği ve görev kayıt CSV dosya adları ile diske yazma (flush) aralıkları
+HEDEF_CSV_DOSYASI = "hedef_gercek.csv"
+HEDEF_CSV_FLUSH_ADIM = 10
+GOREV_CSV_DOSYASI = "gorev_kaydi.csv"
+GOREV_CSV_FLUSH_ADIM = 20
+# Analiz zaman eşleme ve iniş doğrulama eşikleri
+ANALIZ_SON_DURDU_UZATMA_SN = 120.0
+ANALIZ_MAKS_ESLEME_BOSLUK_SN = 5.0
+ANALIZ_MAKS_INIS_HATASI_M = 0.5
+# Analiz çıktı dosya adları
+ANALIZ_OZET_JSON = "gorev_ozet.json"
+ANALIZ_GRAFIK_YORUNGE = "grafik_yorunge_2d.png"
+ANALIZ_GRAFIK_HATA = "grafik_hata_ve_irtifa.png"
+ANALIZ_GRAFIK_HIZ = "grafik_hiz_ve_kestirim.png"
+
+
+_ONDALIK = 3
+_GOREV_CSV_KOLONLAR = [
+    "timestamp_epoch", "elapsed_sn", "adim", "durum", "irtifa_m",
+    "drone_n", "drone_e", "drone_vn", "drone_ve", "drone_vd",
+    "tespit_var", "kamera_hata_n", "kamera_hata_e", "kamera_yatay_hata_m",
+    "kestirim_n", "kestirim_e", "kestirim_vn", "kestirim_ve", "kestirim_hiz_mps",
+    "komut_vn", "komut_ve", "komut_vd", "ucgen_ret_sayisi", "olay",
+]
+
+
+def ayarlari_getir():
+    """Üstteki BÜYÜK_HARF sabitleri modüllerin beklediği sözlük yapısında toplar."""
+    return {
+        "mavlink": {
+            "komut_adresi": MAV_KOMUT_ADRESI,
+            "telemetri_adresi": MAV_TELEMETRI_ADRESI,
+            "heartbeat_timeout_sn": MAV_HEARTBEAT_TIMEOUT_SN,
+            "ack_timeout_sn": MAV_ACK_TIMEOUT_SN,
+            "mod_dogrulama_timeout_sn": MAV_MOD_DOGRULAMA_TIMEOUT_SN,
+            "arm_timeout_sn": MAV_ARM_TIMEOUT_SN,
+            "ilk_telemetri_timeout_sn": MAV_ILK_TELEMETRI_TIMEOUT_SN,
+            "bekleme_poll_sn": MAV_BEKLEME_POLL_SN,
+            "maks_kuyruk_temizleme_adimi": MAV_MAKS_KUYRUK_ADIMI,
+            "maks_komut_kuyruk_temizleme_adimi": MAV_MAKS_KOMUT_KUYRUK_ADIMI,
+            "maks_veri_yasi_sn": MAV_MAKS_VERI_YASI_SN,
+            "mesaj_araliklari_us": dict(MAV_MESAJ_ARALIKLARI_US),
+        },
+        "ucus": {
+            "kalkis_modu": UCUS_KALKIS_MODU,
+            "rtl_modu": UCUS_RTL_MODU,
+            "irtifa_tolerans_m": UCUS_IRTIFA_TOLERANS_M,
+            "kalkis_timeout_sn": UCUS_KALKIS_TIMEOUT_SN,
+            "maks_yatay_hiz_mps": UCUS_MAKS_YATAY_HIZ_MPS,
+            "maks_yukselme_hizi_mps": UCUS_MAKS_YUKSELME_HIZI_MPS,
+            "maks_alcalma_hizi_mps": UCUS_MAKS_ALCALMA_HIZI_MPS,
+            "hiz_komut_hz": UCUS_HIZ_KOMUT_HZ,
+            "min_hiz_komut_hz": UCUS_MIN_HIZ_KOMUT_HZ,
+            "hiz_komut_maks_adim": UCUS_HIZ_KOMUT_MAKS_ADIM,
+            "hiz_dogrulama_aktif": UCUS_HIZ_DOGRULAMA_AKTIF,
+            "hiz_dogrulama_tolerans_mps": UCUS_HIZ_DOGRULAMA_TOLERANS_MPS,
+            "rtl_timeout_sn": UCUS_RTL_TIMEOUT_SN,
+            "rtl_deneme_sayisi": UCUS_RTL_DENEME_SAYISI,
+        },
+        "kamera": {
+            "topic": KAMERA_TOPIC,
+            "genislik_px": KAMERA_GENISLIK_PX,
+            "yukseklik_px": KAMERA_YUKSEKLIK_PX,
+            "fov_yatay_deg": KAMERA_FOV_YATAY_DEG,
+            "cx": KAMERA_CX,
+            "cy": KAMERA_CY,
+            "fx": KAMERA_FX,
+            "fy": KAMERA_FY,
+            "ilk_kare_timeout_sn": KAMERA_ILK_KARE_TIMEOUT_SN,
+            "maks_kare_yasi_sn": KAMERA_MAKS_KARE_YASI_SN,
+            "bekleme_poll_sn": KAMERA_BEKLEME_POLL_SN,
+            "platform_yuksekligi_m": KAMERA_PLATFORM_YUKSEKLIGI_M,
+            "min_etkili_irtifa_m": KAMERA_MIN_ETKILI_IRTIFA_M,
+            "ileri_eksen_isareti": KAMERA_ILERI_EKSEN_ISARETI,
+            "sag_eksen_isareti": KAMERA_SAG_EKSEN_ISARETI,
+            "roll_pitch_telafi_aktif": KAMERA_ROLL_PITCH_TELAFI_AKTIF,
+            "kamera_yaw_ofset_deg": KAMERA_YAW_OFSET_DEG,
+        },
+        "goruntu": {
+            "hsv_alt_1": list(GORUNTU_HSV_ALT_1),
+            "hsv_ust_1": list(GORUNTU_HSV_UST_1),
+            "hsv_alt_2": list(GORUNTU_HSV_ALT_2),
+            "hsv_ust_2": list(GORUNTU_HSV_UST_2),
+            "morfoloji_cekirdek_px": GORUNTU_MORFOLOJI_CEKIRDEK_PX,
+            "morfoloji_acma_iterasyon": GORUNTU_MORFOLOJI_ACMA_ITER,
+            "morfoloji_kapama_iterasyon": GORUNTU_MORFOLOJI_KAPAMA_ITER,
+            "ret_rapor_min_alan_px": GORUNTU_RET_RAPOR_MIN_ALAN_PX,
+            "maks_reddedilen_sayisi": GORUNTU_MAKS_REDDEDILEN,
+            "min_alan_px": GORUNTU_MIN_ALAN_PX,
+            "maks_alan_px": GORUNTU_MAKS_ALAN_PX,
+            "hedef_kenar_m": GORUNTU_HEDEF_KENAR_M,
+            "dinamik_alan_alt_carpan": GORUNTU_DINAMIK_ALAN_ALT,
+            "dinamik_alan_ust_carpan": GORUNTU_DINAMIK_ALAN_UST,
+            "approx_epsilon_orani": GORUNTU_APPROX_EPSILON,
+            "min_solidity": GORUNTU_MIN_SOLIDITY,
+            "min_en_boy_orani": GORUNTU_MIN_EN_BOY,
+            "maks_en_boy_orani": GORUNTU_MAKS_EN_BOY,
+            "min_extent": GORUNTU_MIN_EXTENT,
+            "canli_pencere_aktif": GORUNTU_CANLI_PENCERE_AKTIF,
+        },
+        "tarama": {
+            "aktif": TARAMA_AKTIF,
+            "irtifa_m": TARAMA_IRTIFA_M,
+            "hiz_mps": TARAMA_HIZ_MPS,
+            "kp_yatay": TARAMA_KP_YATAY,
+            "kp_dikey": TARAMA_KP_DIKEY,
+            "varis_tolerans_m": TARAMA_VARIS_TOLERANS_M,
+            "tespit_onay_adim": TARAMA_TESPIT_ONAY_ADIM,
+            "tetik_wp_indeksi": TARAMA_TETIK_WP_INDEKSI,
+            "noktalar_ned": [list(n) for n in TARAMA_NOKTALARI_NED],
+        },
+        "takip": {
+            "baslangic_irtifasi_m": TAKIP_BASLANGIC_IRTIFASI_M,
+            "takip_irtifasi_m": TAKIP_IRTIFASI_M,
+            "irtifa_bant_m": TAKIP_IRTIFA_BANT_M,
+            "gimbal_pitch_deg": TAKIP_GIMBAL_PITCH_DEG,
+            "gimbal_yerlesme_suresi_sn": TAKIP_GIMBAL_YERLESME_SN,
+            "alpha": TAKIP_ALPHA,
+            "beta": TAKIP_BETA,
+            "kestirici_min_dt_sn": TAKIP_KESTIRICI_MIN_DT_SN,
+            "kestirici_sifirlama_dt_sn": TAKIP_KESTIRICI_SIFIRLAMA_DT_SN,
+            "maks_kestirim_hizi_mps": TAKIP_MAKS_KESTIRIM_HIZI_MPS,
+            "feedforward_min_ornek": TAKIP_FF_MIN_ORNEK,
+            "kp_yatay": TAKIP_KP_YATAY,
+            "kp_ff": TAKIP_KP_FF,
+            "olu_bant_m": TAKIP_OLU_BANT_M,
+            "kp_dikey": TAKIP_KP_DIKEY,
+            "alcalma_hizi_mps": TAKIP_ALCALMA_HIZI_MPS,
+            "alcalma_min_hata_m": TAKIP_ALCALMA_MIN_HATA_M,
+            "alcalma_hata_irtifa_orani": TAKIP_ALCALMA_HATA_IRTIFA_ORANI,
+            "takip_yatay_tolerans_m": TAKIP_YATAY_TOLERANS_M,
+            "debug_yuksek_dosyasi": TAKIP_DEBUG_YUKSEK_DOSYASI,
+            "debug_alcak_dosyasi": TAKIP_DEBUG_ALCAK_DOSYASI,
+            "debug_son_alcak_dosyasi": TAKIP_DEBUG_SON_ALCAK_DOSYASI,
+        },
+        "inis_gorevi": {
+            "durma_hiz_esigi_mps": INIS_DURMA_HIZ_ESIGI_MPS,
+            "durma_konum_yaricap_m": INIS_DURMA_KONUM_YARICAP_M,
+            "durma_onay_suresi_sn": INIS_DURMA_ONAY_SURESI_SN,
+            "durma_bozulma_mesafesi_m": INIS_DURMA_BOZULMA_MESAFESI_M,
+            "durma_bozulma_hiz_mps": INIS_DURMA_BOZULMA_HIZ_MPS,
+            "yeniden_yakalama_adim": INIS_YENIDEN_YAKALAMA_ADIM,
+            "tahmini_takip_suresi_sn": INIS_TAHMINI_TAKIP_SURESI_SN,
+            "arama_timeout_sn": INIS_ARAMA_TIMEOUT_SN,
+            "arama_yukselme_m": INIS_ARAMA_YUKSELME_M,
+            "arama_maks_irtifa_m": INIS_ARAMA_MAKS_IRTIFA_M,
+            "arama_yukselme_hizi_mps": INIS_ARAMA_YUKSELME_HIZI_MPS,
+            "son_yaklasma_irtifasi_m": INIS_SON_YAKLASMA_IRTIFASI_M,
+            "son_irtifa_bant_m": INIS_SON_IRTIFA_BANT_M,
+            "son_kp_yatay": INIS_SON_KP_YATAY,
+            "son_kp_dikey": INIS_SON_KP_DIKEY,
+            "son_olu_bant_m": INIS_SON_OLU_BANT_M,
+            "son_alcalma_hata_m": INIS_SON_ALCALMA_HATA_M,
+            "son_alcalma_hizi_mps": INIS_SON_ALCALMA_HIZI_MPS,
+            "inis_yatay_tolerans_m": INIS_YATAY_TOLERANS_M,
+            "inis_maks_drone_hizi_mps": INIS_MAKS_DRONE_HIZI_MPS,
+            "inis_onay_suresi_sn": INIS_ONAY_SURESI_SN,
+            "inis_oncesi_fren_sn": INIS_ONCESI_FREN_SN,
+            "inis_modu": INIS_MODU,
+            "inis_timeout_sn": INIS_TIMEOUT_SN,
+            "inis_maks_son_irtifa_m": INIS_MAKS_SON_IRTIFA_M,
+            "gorev_timeout_sn": GOREV_TIMEOUT_SN,
+            "gorev_maks_adim": GOREV_MAKS_ADIM,
+            "telemetri_kayip_timeout_sn": GOREV_TELEMETRI_KAYIP_TIMEOUT_SN,
+            "kayip_test_aktif": KAYIP_TEST_AKTIF,
+            "kayip_test_gecikme_sn": KAYIP_TEST_GECIKME_SN,
+            "kayip_test_sure_sn": KAYIP_TEST_SURE_SN,
+            "ilerleme_log_aralik_adim": GOREV_LOG_ARALIK_ADIM,
+        },
+        "dunya": {"dunya_adi": DUNYA_ADI},
+        "hedef_model": {"hedef_model_adi": HEDEF_MODEL_ADI},
+        "baslangic": {
+            "baslangic_x": HEDEF_BASLANGIC_X,
+            "baslangic_y": HEDEF_BASLANGIC_Y,
+            "baslangic_z": HEDEF_BASLANGIC_Z,
+            "baslangic_yaw_deg": HEDEF_BASLANGIC_YAW_DEG,
+        },
+        "hedef_hareket": {
+            "hiz_mps": HEDEF_HIZ_MPS,
+            "duz_mesafe_m": HEDEF_DUZ_MESAFE_M,
+            "yay_yaricap_m": HEDEF_YAY_YARICAP_M,
+            "yay_acisi_deg": HEDEF_YAY_ACISI_DEG,
+            "sola_donus": HEDEF_SOLA_DONUS,
+            "sabit_sure_sn": HEDEF_SABIT_SURE_SN,
+            "durduktan_sonra_bekleme_sn": HEDEF_DURDUKTAN_SONRA_BEKLEME_SN,
+        },
+        "kayip_senaryosu": {
+            "on_takip_aktif": KAYIP_ON_TAKIP_AKTIF,
+            "on_takip_hiz_mps": KAYIP_ON_TAKIP_HIZ_MPS,
+            "on_takip_sure_sn": KAYIP_ON_TAKIP_SURE_SN,
+            "kacis_hiz_mps": KAYIP_KACIS_HIZ_MPS,
+            "kacis_mesafe_m": KAYIP_KACIS_MESAFE_M,
+            "kacis_yon_deg": KAYIP_KACIS_YON_DEG,
+        },
+        "zamanlama": {
+            "guncelleme_hz": HEDEF_GUNCELLEME_HZ,
+            "min_kabul_edilebilir_hz": HEDEF_MIN_HZ,
+            "hz_pencere_suresi_sn": HEDEF_HZ_PENCERE_SN,
+            "maksimum_calisma_timeout_sn": HEDEF_MAKS_CALISMA_TIMEOUT_SN,
+            "servis_timeout_ms": HEDEF_SERVIS_TIMEOUT_MS,
+            "maks_ardisik_basarisiz_adim": HEDEF_MAKS_ARDISIK_HATA,
+            "on_dogrulama_deneme_sayisi": HEDEF_ON_DOGRULAMA_DENEME,
+            "on_dogrulama_bekleme_sn": HEDEF_ON_DOGRULAMA_BEKLEME_SN,
+        },
+        "iletisim": {
+            "iletisim_yontemi": HEDEF_ILETISIM_YONTEMI,
+            "cli_subprocess_timeout_sn": HEDEF_CLI_TIMEOUT_SN,
+        },
+        "log": {"ilerleme_log_aralik_adim": HEDEF_LOG_ARALIK_ADIM},
+        "senkron": {
+            "tetik_dosyasi": SENKRON_TETIK_DOSYASI,
+            "tetik_bekleme_timeout_sn": SENKRON_TETIK_TIMEOUT_SN,
+            "alt_surec_hazir_timeout_sn": SENKRON_ALT_SUREC_HAZIR_TIMEOUT_SN,
+            "alt_surec_kapanis_timeout_sn": SENKRON_ALT_SUREC_KAPANIS_TIMEOUT_SN,
+            "alt_surec_poll_sn": SENKRON_ALT_SUREC_POLL_SN,
+            "hedef_script_dosyasi": SENKRON_HEDEF_SCRIPT,
+            "alt_surec_log_dosyasi": SENKRON_ALT_SUREC_LOG,
+        },
+        "kayit": {
+            "csv_dosyasi": HEDEF_CSV_DOSYASI,
+            "csv_flush_aralik_adim": HEDEF_CSV_FLUSH_ADIM,
+        },
+        "gorev_kaydi": {
+            "csv_dosyasi": GOREV_CSV_DOSYASI,
+            "csv_flush_aralik_adim": GOREV_CSV_FLUSH_ADIM,
+            "csv_kolonlar": list(_GOREV_CSV_KOLONLAR),
+        },
+        "analiz": {
+            "son_durdu_uzatma_sn": ANALIZ_SON_DURDU_UZATMA_SN,
+            "maks_esleme_bosluk_sn": ANALIZ_MAKS_ESLEME_BOSLUK_SN,
+            "maks_inis_hatasi_m": ANALIZ_MAKS_INIS_HATASI_M,
+            "ozet_json_dosyasi": ANALIZ_OZET_JSON,
+            "grafik_yorunge_dosyasi": ANALIZ_GRAFIK_YORUNGE,
+            "grafik_hata_dosyasi": ANALIZ_GRAFIK_HATA,
+            "grafik_hiz_dosyasi": ANALIZ_GRAFIK_HIZ,
+        },
+    }
 
 
 def gorev_kaydi_ayar_dogrula(kayit_ayar):
     if not isinstance(kayit_ayar, dict):
-        return False, "'gorev_kaydi' bölümü JSON nesnesi olmalı"
+        return False, "'gorev_kaydi' bölümü sözlük olmalı"
     if not (isinstance(kayit_ayar.get("csv_dosyasi"), str) and len(kayit_ayar["csv_dosyasi"]) > 0):
         return False, "gorev_kaydi.csv_dosyasi eksik/hatalı (metin)"
     if not (b.tam_sayi_mi(kayit_ayar.get("csv_flush_aralik_adim")) and kayit_ayar["csv_flush_aralik_adim"] > 0):
         return False, "gorev_kaydi.csv_flush_aralik_adim eksik/hatalı (pozitif tam sayı)"
-    if not (b.tam_sayi_mi(kayit_ayar.get("ondalik_hane")) and kayit_ayar["ondalik_hane"] >= 0):
-        return False, "gorev_kaydi.ondalik_hane eksik/hatalı (negatif olmayan tam sayı)"
     kolonlar = kayit_ayar.get("csv_kolonlar")
     if not (isinstance(kolonlar, list) and len(kolonlar) > 0
             and all(isinstance(k, str) and len(k) > 0 for k in kolonlar)):
@@ -150,7 +665,7 @@ def inis_satiri_yaz(kayit_durumu, kayit_ayar, inis_sonuc, adim, gorev_t0):
 
 def senkron_ayar_dogrula(senkron_ayar):
     if not isinstance(senkron_ayar, dict):
-        return False, "'senkron' bölümü JSON nesnesi olmalı"
+        return False, "'senkron' bölümü sözlük olmalı"
     for ad in ("tetik_dosyasi", "hedef_script_dosyasi", "alt_surec_log_dosyasi"):
         if not (isinstance(senkron_ayar.get(ad), str) and len(senkron_ayar[ad]) > 0):
             return False, "senkron." + ad + " eksik/hatalı (metin)"
@@ -181,7 +696,7 @@ def tetik_olustur(yol):
     return True, "TETIK_OLUSTURULDU: " + yol
 
 
-def alt_surec_baslat(senkron_ayar, ayar_yolu, senaryo, hedef_csv_yolu):
+def alt_surec_baslat(senkron_ayar, senaryo, hedef_csv_yolu):
     for yol in (senkron_ayar["tetik_dosyasi"], hedef_csv_yolu):
         ok, mesaj = dosya_sil(yol)
         if not ok:
@@ -189,7 +704,7 @@ def alt_surec_baslat(senkron_ayar, ayar_yolu, senaryo, hedef_csv_yolu):
     betik = os.path.join(os.path.dirname(os.path.abspath(__file__)), senkron_ayar["hedef_script_dosyasi"])
     if not os.path.isfile(betik):
         return False, "HEDEF_BETIGI_BULUNAMADI: " + betik
-    komut = [sys.executable, betik, "--ayar", ayar_yolu, "--senaryo", senaryo,
+    komut = [sys.executable, betik, "--senaryo", senaryo,
              "--tetik-dosyasi", senkron_ayar["tetik_dosyasi"]]
     try:
         log = open(senkron_ayar["alt_surec_log_dosyasi"], "w", encoding="utf-8")
@@ -298,7 +813,7 @@ def algi_adimi(baglanti, kamera_durumu, kamera_ayar, goruntu_ayar, mav_ayar):
 def gorev_dongusu(baglanti, kamera_durumu, takip_ayar, inis_ayar, kamera_ayar, goruntu_ayar, ucus_ayar, mav_ayar,
                   kayit_durumu, kayit_ayar, gorev_t0, tarama_ayar, tetik_yolu, pencere):
     adim_suresi = 1.0 / ucus_ayar["hiz_komut_hz"]
-    ondalik = inis_ayar["ondalik_hane"]
+    ondalik = _ONDALIK
     esik_irtifa = takip_ayar["takip_irtifasi_m"] + takip_ayar["irtifa_bant_m"]
     baslangic = time.monotonic()
     hedef_zaman = baslangic
@@ -564,7 +1079,7 @@ def gorev_adimlari(baglanti, kamera_durumu, mav, ucus, kamera, goruntu, takip_ay
     adim_sayisi = sonuc["adim"]
     son_olcum_ned = sonuc["son_olcum_ned"]
     cipa = sonuc["cipa"]
-    ondalik = inis_ayar["ondalik_hane"]
+    ondalik = _ONDALIK
     print("[GOREV] True | INIS KRITERLERI ONAYLANDI")
     print("  Ortalama komut Hz          : " + str(round(sonuc["ortalama_hz"], ondalik)))
     print("  Durum geçişleri            :")
@@ -635,7 +1150,7 @@ def gorev_calistir(mav, ucus, kamera, goruntu, takip_ayar, inis_ayar, kayit_ayar
         if hedef_ayar["harici"]:
             print("[HEDEF] --harici-hedef: hedef_hareket.py bu süreç tarafından başlatılmadı")
         else:
-            ok, veri = alt_surec_baslat(senkron_ayar, hedef_ayar["ayar_yolu"], hedef_ayar["senaryo"], hedef_ayar["csv_yolu"])
+            ok, veri = alt_surec_baslat(senkron_ayar, hedef_ayar["senaryo"], hedef_ayar["csv_yolu"])
             if not ok:
                 print("[HATA] Platform alt süreci başlatılamadı (kalkış yapılmadı): " + str(veri))
                 return False
@@ -693,19 +1208,13 @@ def gorev_calistir(mav, ucus, kamera, goruntu, takip_ayar, inis_ayar, kayit_ayar
 
 def main():
     ayristirici = argparse.ArgumentParser(description="Tam otonom görev: tarama, takip, kayıp kurtarma ve platforma iniş")
-    ayristirici.add_argument(
-        "--ayar", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "ayarlar.json"))
     ayristirici.add_argument("--senaryo", choices=("normal", "kayip"), default="normal",
                              help="hedef_hareket.py senaryosu (kayip: 3.0 m/s fiziksel hedef kaybı)")
     ayristirici.add_argument("--harici-hedef", action="store_true",
                              help="hedef_hareket.py alt sürecini başlatma (ayrı terminalden elle çalıştırıldı)")
     argumanlar = ayristirici.parse_args()
 
-    ayar_yolu = os.path.abspath(argumanlar.ayar)
-    ok, veri = ayar_oku(ayar_yolu)
-    if not ok:
-        print("[HATA] " + str(veri))
-        return False
+    veri = ayarlari_getir()
     mav, ucus, kamera, goruntu, takip_ayar, inis_ayar, kayit_ayar, tarama_ayar, senkron_ayar = (
         veri["mavlink"], veri["ucus"], veri["kamera"], veri["goruntu"], veri["takip"], veri["inis_gorevi"],
         veri["gorev_kaydi"], veri["tarama"], veri["senkron"])
@@ -738,13 +1247,7 @@ def main():
     if not ok:
         print("[HATA] " + mesaj)
         return False
-    if argumanlar.senaryo == "kayip" and not isinstance(veri.get("kayip_senaryosu"), dict):
-        print("[HATA] --senaryo kayip için ayarlar.json'da 'kayip_senaryosu' bölümü gerekli")
-        return False
-    if not (isinstance(veri["kayit"].get("csv_dosyasi"), str) and len(veri["kayit"]["csv_dosyasi"]) > 0):
-        print("[HATA] kayit.csv_dosyasi (hedef_gercek.csv) eksik/hatalı")
-        return False
-    hedef_ayar = {"ayar_yolu": ayar_yolu, "senaryo": argumanlar.senaryo, "harici": argumanlar.harici_hedef,
+    hedef_ayar = {"senaryo": argumanlar.senaryo, "harici": argumanlar.harici_hedef,
                   "csv_yolu": veri["kayit"]["csv_dosyasi"]}
 
     sonuc = gorev_calistir(mav, ucus, kamera, goruntu, takip_ayar, inis_ayar, kayit_ayar, tarama_ayar,
