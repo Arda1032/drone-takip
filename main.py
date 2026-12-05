@@ -200,6 +200,10 @@ TAKIP_MAKS_KESTIRIM_HIZI_MPS = 2.5
 TAKIP_FF_MIN_ORNEK = 10
 # Yatay oransal kazanç, ileri besleme katsayısı ve ölü bant (m)
 TAKIP_KP_YATAY = 0.5
+TAKIP_KI_YATAY = 0.05
+TAKIP_KD_YATAY = 0.12
+TAKIP_I_MAKS_MPS = 0.4
+TAKIP_D_FILTRE_ALPHA = 0.3
 TAKIP_KP_FF = 1.0
 TAKIP_OLU_BANT_M = 0.15
 # Dikey kazanç ve huni (kademeli alçalma) parametreleri
@@ -213,6 +217,12 @@ TAKIP_YATAY_TOLERANS_M = 0.5
 TAKIP_DEBUG_YUKSEK_DOSYASI = "debug_tespit_yuksek.png"
 TAKIP_DEBUG_ALCAK_DOSYASI = "debug_tespit_alcak.png"
 TAKIP_DEBUG_SON_ALCAK_DOSYASI = "debug_tespit_son_alcak.png"
+# PID sabitleri
+TAKIP_KI_YATAY = 0.05
+TAKIP_KD_YATAY = 0.12
+TAKIP_I_MAKS_MPS = 0.4
+TAKIP_D_FILTRE_ALPHA = 0.3
+
 
 
 # ==============================================================================
@@ -238,6 +248,9 @@ INIS_SON_YAKLASMA_IRTIFASI_M = 2.0
 INIS_SON_IRTIFA_BANT_M = 0.2
 # Son ortalama yatay/dikey kazançlar, ölü bant ve alçalma parametreleri
 INIS_SON_KP_YATAY = 0.5
+INIS_SON_KI_YATAY = 0.05
+INIS_SON_KD_YATAY = 0.12
+INIS_SON_I_MAKS_MPS = 0.25
 INIS_SON_KP_DIKEY = 0.5
 INIS_SON_OLU_BANT_M = 0.08
 INIS_SON_ALCALMA_HATA_M = 0.30
@@ -438,6 +451,10 @@ def ayarlari_getir():
             "maks_kestirim_hizi_mps": TAKIP_MAKS_KESTIRIM_HIZI_MPS,
             "feedforward_min_ornek": TAKIP_FF_MIN_ORNEK,
             "kp_yatay": TAKIP_KP_YATAY,
+            "ki_yatay": TAKIP_KI_YATAY,
+            "kd_yatay": TAKIP_KD_YATAY,
+            "i_maks_mps": TAKIP_I_MAKS_MPS,
+            "d_filtre_alpha": TAKIP_D_FILTRE_ALPHA,
             "kp_ff": TAKIP_KP_FF,
             "olu_bant_m": TAKIP_OLU_BANT_M,
             "kp_dikey": TAKIP_KP_DIKEY,
@@ -464,6 +481,9 @@ def ayarlari_getir():
             "son_yaklasma_irtifasi_m": INIS_SON_YAKLASMA_IRTIFASI_M,
             "son_irtifa_bant_m": INIS_SON_IRTIFA_BANT_M,
             "son_kp_yatay": INIS_SON_KP_YATAY,
+            "son_ki_yatay": INIS_SON_KI_YATAY,
+            "son_kd_yatay": INIS_SON_KD_YATAY,
+            "son_i_maks_mps": INIS_SON_I_MAKS_MPS,
             "son_kp_dikey": INIS_SON_KP_DIKEY,
             "son_olu_bant_m": INIS_SON_OLU_BANT_M,
             "son_alcalma_hata_m": INIS_SON_ALCALMA_HATA_M,
@@ -954,8 +974,9 @@ def gorev_dongusu(baglanti, kamera_durumu, takip_ayar, inis_ayar, kamera_ayar, g
                     alcak_adet += 1
                     alcak_maks = max(alcak_maks, hata["yatay_mesafe_m"])
 
+            olcum_zaman = algi["kare_zaman"] if algi["hazir"] else simdi
             ok, dmr = d.durum_adimi_isle(dm, tespit_var, hata, olcum, son_kestirim, telem, simdi, inis_ayar,
-                                         takip_ayar, tarama_ayar)
+                                         takip_ayar, tarama_ayar, ucus_ayar, olcum_zaman)
             if not ok:
                 return False, "DURUM_HATASI: " + str(dmr)
             if dmr["gecis_mesaji"]:

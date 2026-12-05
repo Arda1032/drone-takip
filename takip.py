@@ -1,8 +1,7 @@
 # -*- coding: utf-8 -*-
 """
-takip.py - Aşama 3: 2D Alpha-Beta hedef kestiricisi + feedforward'lu huni (kademeli alçalma) kontrolcüsü.
-Tüm sayısal değerler ayarlar.json "takip" bölümünden parametre olarak gelir.
-Tüm fonksiyonlar bool veya (bool, veri) döner.
+takip.py - 2D Alpha-Beta hedef kestiricisi + feedforward'lu huni (kademeli alçalma) kontrolcüsü.
+Ayarlar main.py sabitlerinden sözlük olarak gelir. Tüm fonksiyonlar bool veya (bool, veri) döner.
 """
 
 import math
@@ -15,15 +14,14 @@ def takip_ayar_dogrula(takip_ayar, ucus_ayar):
         "baslangic_irtifasi_m", "takip_irtifasi_m", "irtifa_bant_m", "alpha", "beta",
         "kestirici_min_dt_sn", "kestirici_sifirlama_dt_sn", "maks_kestirim_hizi_mps",
         "kp_yatay", "kp_dikey", "alcalma_min_hata_m", "alcalma_hata_irtifa_orani",
-        "alcalma_hizi_mps", "takip_yatay_tolerans_m", "takip_dogrulama_suresi_sn",
-        "takip_timeout_sn", "maks_kayip_suresi_sn", "kisa_durma_sure_sn",
+        "alcalma_hizi_mps", "takip_yatay_tolerans_m", "d_filtre_alpha"
     ]
-    negatif_olmayan = ["kp_ff", "olu_bant_m", "gimbal_yerlesme_suresi_sn"]
-    pozitif_tam = ["feedforward_min_ornek", "takip_maks_adim", "ilerleme_log_aralik_adim"]
+    negatif_olmayan = ["kp_ff", "olu_bant_m", "gimbal_yerlesme_suresi_sn", "i_maks_mps", "ki_yatay", "kd_yatay"]
+    pozitif_tam = ["feedforward_min_ornek"]
     metin = ["debug_yuksek_dosyasi", "debug_alcak_dosyasi"]
 
     if not isinstance(takip_ayar, dict) or not isinstance(ucus_ayar, dict):
-        return False, "'takip' ve 'ucus' bölümleri JSON nesnesi olmalı"
+        return False, "'takip' ve 'ucus' bölümleri sözlük olmalı"
     for ad in pozitif:
         if not (ad in takip_ayar and sayi_mi(takip_ayar[ad]) and takip_ayar[ad] > 0):
             return False, "takip." + ad + " eksik/hatalı (pozitif sayı)"
@@ -33,8 +31,6 @@ def takip_ayar_dogrula(takip_ayar, ucus_ayar):
     for ad in pozitif_tam:
         if not (ad in takip_ayar and tam_sayi_mi(takip_ayar[ad]) and takip_ayar[ad] > 0):
             return False, "takip." + ad + " eksik/hatalı (pozitif tam sayı)"
-    if not (tam_sayi_mi(takip_ayar.get("ondalik_hane")) and takip_ayar["ondalik_hane"] >= 0):
-        return False, "takip.ondalik_hane eksik/hatalı (negatif olmayan tam sayı)"
     if not sayi_mi(takip_ayar.get("gimbal_pitch_deg")):
         return False, "takip.gimbal_pitch_deg eksik/hatalı (sayı)"
     for ad in metin:
@@ -53,17 +49,15 @@ def takip_ayar_dogrula(takip_ayar, ucus_ayar):
         return False, "takip.baslangic_irtifasi_m, takip_irtifasi_m + irtifa_bant_m değerinden büyük olmalı"
     if takip_ayar["olu_bant_m"] > takip_ayar["takip_yatay_tolerans_m"]:
         return False, "takip.olu_bant_m, takip_yatay_tolerans_m değerini aşamaz"
-    for ad in ("maks_alcalma_hizi_mps", "hiz_komut_hz"):
+    for ad in ("maks_alcalma_hizi_mps", "maks_yatay_hiz_mps", "hiz_komut_hz"):
         if not (ad in ucus_ayar and sayi_mi(ucus_ayar[ad]) and ucus_ayar[ad] > 0):
             return False, "ucus." + ad + " eksik/hatalı"
     if takip_ayar["alcalma_hizi_mps"] > ucus_ayar["maks_alcalma_hizi_mps"]:
         return False, "takip.alcalma_hizi_mps, ucus.maks_alcalma_hizi_mps değerini aşamaz"
-    if takip_ayar["takip_timeout_sn"] <= takip_ayar["takip_dogrulama_suresi_sn"]:
-        return False, "takip.takip_timeout_sn, takip_dogrulama_suresi_sn değerinden büyük olmalı"
-    gereken_adim = takip_ayar["takip_dogrulama_suresi_sn"] * ucus_ayar["hiz_komut_hz"]
-    if takip_ayar["takip_maks_adim"] < gereken_adim:
-        return False, ("takip.takip_maks_adim (" + str(takip_ayar["takip_maks_adim"])
-                       + ") doğrulama süresi için gereken adımdan az (" + str(gereken_adim) + ")")
+    if takip_ayar["d_filtre_alpha"] > 1.0:
+        return False, "takip.d_filtre_alpha 1.0 değerini aşamaz"
+    if takip_ayar["i_maks_mps"] > ucus_ayar["maks_yatay_hiz_mps"]:
+        return False, "takip.i_maks_mps, ucus.maks_yatay_hiz_mps değerini aşamaz"
     return True, "TAKIP_AYARLARI_GECERLI"
 
 
@@ -130,7 +124,7 @@ def kestirici_guncelle(durum, olcum_n, olcum_e, zaman_sn, takip_ayar):
 # --------------------------------------------------------------------------
 # Feedforward'lu yatay + huni dikey kontrolcü
 # --------------------------------------------------------------------------
-def takip_hizi_hesapla(hata_ned, kestirim, telem, takip_ayar):
+def takip_hizi_hesapla(hata_ned, kestirim, telem, takip_ayar, pid, zaman_sn, maks_yatay_hiz_mps=None):
     for ad in ("hata_n_m", "hata_e_m", "yatay_mesafe_m"):
         if not (isinstance(hata_ned, dict) and ad in hata_ned and sayi_mi(hata_ned[ad])):
             return False, "TAKIP_GECERSIZ_GIRDI: hata_ned." + ad
@@ -153,12 +147,16 @@ def takip_hizi_hesapla(hata_ned, kestirim, telem, takip_ayar):
         ff_n = 0.0
         ff_e = 0.0
 
-    if yatay_hata <= takip_ayar["olu_bant_m"]:
-        vn = ff_n
-        ve = ff_e
-    else:
-        vn = takip_ayar["kp_yatay"] * e_n + ff_n
-        ve = takip_ayar["kp_yatay"] * e_e + ff_e
+    ok, pid_sonuc = pid_hesapla(
+        pid, e_n, e_e, zaman_sn,
+        kp=takip_ayar["kp_yatay"], ki=takip_ayar["ki_yatay"], kd=takip_ayar["kd_yatay"],
+        i_maks=takip_ayar["i_maks_mps"], d_alpha=takip_ayar["d_filtre_alpha"],
+        olu_bant=takip_ayar["olu_bant_m"],
+        min_dt=takip_ayar["kestirici_min_dt_sn"], sifirla_dt=takip_ayar["kestirici_sifirlama_dt_sn"],
+        ff_n=ff_n, ff_e=ff_e, maks_hiz=maks_yatay_hiz_mps,
+    )
+    if not ok:
+        return False, pid_sonuc
 
     irtifa = telem["irtifa_m"]
     takip_irtifasi = takip_ayar["takip_irtifasi_m"]
@@ -172,5 +170,99 @@ def takip_hizi_hesapla(hata_ned, kestirim, telem, takip_ayar):
             vd = 0.0
     else:
         vd = takip_ayar["kp_dikey"] * (irtifa - takip_irtifasi)
-    return True, {"vn": vn, "ve": ve, "vd": vd, "yatay_hata_m": yatay_hata,
-                  "alcaliyor": alcaliyor, "izin_yaricap_m": izin_yaricap}
+
+    return True, {
+        "vn": pid_sonuc["vn"], "ve": pid_sonuc["ve"], "vd": vd,
+        "yatay_hata_m": yatay_hata, "alcaliyor": alcaliyor, "izin_yaricap_m": izin_yaricap,
+        "pid": pid_sonuc,
+    }
+
+
+# --------------------------------------------------------------------------
+# PID fonskiyonları 
+# --------------------------------------------------------------------------
+def pid_olustur():
+    return True, {
+        "i_n": 0.0, "i_e": 0.0,
+        "onceki_en": None, "onceki_ee": None,
+        "d_n": 0.0, "d_e": 0.0,
+        "onceki_t": None,
+    }
+
+def pid_sifirla(pid):
+    pid["i_n"] = 0.0
+    pid["i_e"] = 0.0
+    pid["onceki_en"] = None
+    pid["onceki_ee"] = None
+    pid["d_n"] = 0.0
+    pid["d_e"] = 0.0
+    pid["onceki_t"] = None
+    return True, "PID_SIFIRLANDI"
+
+def pid_hesapla(pid, e_n, e_e, zaman_sn, kp, ki, kd, i_maks, d_alpha, olu_bant, min_dt, sifirla_dt, ff_n = 0.0, ff_e = 0.0, maks_hiz=None):
+    for ad, deger in (("e_n", e_n), ("e_e", e_e), ("zaman_sn", zaman_sn)):
+        if not sayi_mi(deger):
+            return False, "PID_GECERSIZ_GIRDI:" + ad
+    yatay_hata = math.hypot(e_n, e_e)
+
+    #Zaman farkı (dt)
+    if pid["onceki_t"] is None:
+        pid["onceki_en"] = e_n
+        pid["onceki_ee"] = e_e
+        pid["onceki_t"] = zaman_sn
+    else:
+        dt = zaman_sn - pid["onceki_t"]
+        if dt < 0:
+            return False, "PID_DT_GECERSIZ(dt=" + str(dt) + ")"
+        if dt > sifirla_dt:
+            pid_sifirla(pid)
+            pid["onceki_en"] = e_n
+            pid["onceki_ee"] = e_e
+            pid["onceki_t"] = zaman_sn
+        elif dt >= min_dt:
+            # Türev filtresi
+            d_ham_n = (e_n - pid["onceki_en"]) / dt
+            d_ham_e = (e_e - pid["onceki_ee"]) / dt
+            pid["d_n"] = d_alpha * d_ham_n + (1.0 - d_alpha) * pid["d_n"]
+            pid["d_e"] = d_alpha * d_ham_e + (1.0 - d_alpha) * pid["d_e"]
+
+
+            # İntegral ölü bant dışındaysa sıfırlama değilse dondurma
+            if yatay_hata > olu_bant and ki > 0.0 and i_maks > 0.0:
+                vn_mevcut = kp * e_n + pid["i_n"] + kd * pid["d_n"] + ff_n
+                ve_mevcut = kp * e_e + pid["i_e"] + kd * pid["d_e"] + ff_e
+                doygun = (maks_hiz is not None and math.hypot(vn_mevcut, ve_mevcut) >= maks_hiz and (e_n * vn_mevcut + e_e * ve_mevcut) > 0.0)
+
+                if not doygun:
+                    yeni_in = pid["i_n"] + ki * e_n * dt
+                    yeni_ie = pid["i_e"] + ki * e_e * dt
+                    i_buyukluk = math.hypot(yeni_in, yeni_ie)
+                    if i_buyukluk > i_maks:
+                        oran = i_maks / i_buyukluk
+                        yeni_in = yeni_in * oran
+                        yeni_ie = yeni_ie * oran
+                    pid["i_n"] = yeni_in
+                    pid["i_e"] = yeni_ie
+
+            pid["onceki_en"] = e_n
+            pid["onceki_ee"] = e_e
+            pid["onceki_t"] = zaman_sn
+
+
+    #Bileşenleri topalama
+    if yatay_hata <= olu_bant:
+        p_n, p_e = 0.0, 0.0
+        d_katki_n, d_katki_e = 0.0, 0.0
+    else:
+        p_n = kp * e_n
+        p_e = kp * e_e
+        d_katki_n = kd * pid["d_n"]
+        d_katki_e = kd * pid["d_e"]
+
+    vn = p_n + pid["i_n"] + d_katki_n + ff_n
+    ve = p_e + pid["i_e"] + d_katki_e + ff_e
+    return True, {"vn": vn, "ve": ve, 
+                  "p_n": p_n, "p_e": p_e, 
+                  "i_n": pid["i_n"], "i_e": pid["i_e"], 
+                  "d_n": d_katki_n, "d_e": d_katki_e, 
+                  "ff_n": ff_n, "ff_e": ff_e,}
