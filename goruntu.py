@@ -2,8 +2,7 @@
 """
 goruntu.py - Gazebo kamera akışı, irtifa-uyarlamalı kırmızı kare tespiti (üçgen reddi),
 piksel->NED hata, debug kaydı ve canlı OpenCV izleme penceresi.
-Tüm sayısal değerler ayarlar.json "kamera" ve "goruntu" bölümlerinden parametre olarak gelir.
-Tüm fonksiyonlar bool veya (bool, veri) döner.
+Ayarlar main.py sabitlerinden sözlük olarak gelir. Tüm fonksiyonlar bool veya (bool, veri) döner.
 """
 
 import importlib
@@ -17,17 +16,41 @@ import numpy as np
 from baglanti import sayi_mi, tam_sayi_mi
 
 
+# Protokol, geometri ve çizim sabitleri (ayar değil)
+_TRANSPORT_MODUL_ADAYLARI = ["gz.transport13", "gz.transport14", "gz.transport12"]
+_MSGS_MODUL_ADAYLARI = ["gz.msgs10", "gz.msgs11", "gz.msgs9"]
+_KARE_FORMATLARI = {
+    "RGB_INT8": {"kanal": 3, "donusum": "COLOR_RGB2BGR"},
+    "RGBA_INT8": {"kanal": 4, "donusum": "COLOR_RGBA2BGR"},
+    "BGR_INT8": {"kanal": 3, "donusum": "KOPYA"},
+}
+_KARE_KOSE_SAYISI = 4
+_UCGEN_KOSE_SAYISI = 3
+
+_DEBUG_RENK_KABUL_BGR = (0, 255, 0)
+_DEBUG_RENK_UCGEN_BGR = (0, 255, 255)
+_DEBUG_RENK_DIGER_BGR = (255, 0, 0)
+_DEBUG_CIZGI_KALINLIK_PX = 2
+_DEBUG_CAPRAZ_BOYUT_PX = 12
+_DEBUG_YAZI_OLCEGI = 0.4
+_DEBUG_YAZI_KALINLIK_PX = 1
+_DEBUG_YAZI_OFSET_PX = 6
+
+_CANLI_PENCERE_ADI = "Kuasar Gorev 6 - Canli Kamera"
+_CANLI_PENCERE_BEKLEME_MS = 1
+_CANLI_PENCERE_MERKEZ_RENK_BGR = (255, 255, 255)
+_CANLI_PENCERE_HUD_RENK_BGR = (255, 255, 255)
+_CANLI_PENCERE_UYARI_RENK_BGR = (0, 0, 255)
+_CANLI_PENCERE_HUD_OLCEK = 0.5
+_CANLI_PENCERE_HUD_KALINLIK_PX = 1
+_CANLI_PENCERE_HUD_X_PX = 10
+_CANLI_PENCERE_HUD_Y_PX = 22
+_CANLI_PENCERE_HUD_SATIR_ARALIK_PX = 20
+
+
 # --------------------------------------------------------------------------
 # Ayar doğrulama
 # --------------------------------------------------------------------------
-def liste_gecerli_mi(deger, eleman_tipi):
-    if not (isinstance(deger, list) and len(deger) > 0):
-        return False
-    if eleman_tipi == "metin":
-        return all(isinstance(e, str) and len(e) > 0 for e in deger)
-    return False
-
-
 def kanal_listesi_gecerli_mi(deger, kanal_adlari):
     """uint8 aralığında tam sayılardan oluşan, kanal sayısı kadar uzunlukta liste."""
     ust = int(np.iinfo(np.uint8).max)
@@ -39,21 +62,20 @@ def kanal_listesi_gecerli_mi(deger, kanal_adlari):
 def goruntu_ayar_dogrula(kamera_ayar, goruntu_ayar):
     kanal_adlari = ("h", "s", "v")
     if not isinstance(kamera_ayar, dict) or not isinstance(goruntu_ayar, dict):
-        return False, "'kamera' ve 'goruntu' bölümleri JSON nesnesi olmalı"
+        return False, "'kamera' ve 'goruntu' bölümleri sözlük olmalı"
 
     # ---- kamera ----
     if not (isinstance(kamera_ayar.get("topic"), str) and len(kamera_ayar["topic"]) > 0):
         return False, "kamera.topic eksik/hatalı"
-    for ad in ("transport_modul_adaylari", "msgs_modul_adaylari"):
-        if not liste_gecerli_mi(kamera_ayar.get(ad), "metin"):
-            return False, "kamera." + ad + " eksik/hatalı (boş olmayan metin listesi)"
     for ad in ("genislik_px", "yukseklik_px"):
         if not (tam_sayi_mi(kamera_ayar.get(ad)) and kamera_ayar[ad] > 0):
             return False, "kamera." + ad + " eksik/hatalı (pozitif tam sayı)"
-    for ad in ("cx", "cy", "fx", "fy", "ilk_kare_timeout_sn", "maks_kare_yasi_sn",
-               "bekleme_poll_sn", "min_etkili_irtifa_m"):
+    for ad in ("fov_yatay_deg", "cx", "cy", "fx", "fy", "ilk_kare_timeout_sn",
+               "maks_kare_yasi_sn", "bekleme_poll_sn", "min_etkili_irtifa_m"):
         if not (sayi_mi(kamera_ayar.get(ad)) and kamera_ayar[ad] > 0):
             return False, "kamera." + ad + " eksik/hatalı (pozitif sayı)"
+    if kamera_ayar["fov_yatay_deg"] >= 180.0:
+        return False, "kamera.fov_yatay_deg 180 dereceden küçük olmalı"
     if not (kamera_ayar["cx"] < kamera_ayar["genislik_px"] and kamera_ayar["cy"] < kamera_ayar["yukseklik_px"]):
         return False, "kamera.cx/cy görüntü boyutlarının içinde olmalı"
     for ad in ("platform_yuksekligi_m", "kamera_yaw_ofset_deg"):
@@ -66,15 +88,6 @@ def goruntu_ayar_dogrula(kamera_ayar, goruntu_ayar):
             return False, "kamera." + ad + " eksik/hatalı (sıfırdan farklı sayı)"
     if not isinstance(kamera_ayar.get("roll_pitch_telafi_aktif"), bool):
         return False, "kamera.roll_pitch_telafi_aktif eksik/hatalı (bool)"
-    formatlar = kamera_ayar.get("kare_formatlari")
-    if not (isinstance(formatlar, dict) and len(formatlar) > 0):
-        return False, "kamera.kare_formatlari eksik/hatalı"
-    for ad, bilgi in formatlar.items():
-        if not (isinstance(bilgi, dict) and tam_sayi_mi(bilgi.get("kanal")) and bilgi["kanal"] > 0
-                and isinstance(bilgi.get("donusum"), str)):
-            return False, "kamera.kare_formatlari." + ad + " hatalı (kanal, donusum)"
-        if bilgi["donusum"] != "KOPYA" and not hasattr(cv2, bilgi["donusum"]):
-            return False, "kamera.kare_formatlari." + ad + ".donusum OpenCV'de yok: " + bilgi["donusum"]
 
     # ---- goruntu ----
     for on_ek in ("hsv_alt_", "hsv_ust_"):
@@ -87,39 +100,28 @@ def goruntu_ayar_dogrula(kamera_ayar, goruntu_ayar):
         ust = goruntu_ayar["hsv_ust_" + son_ek]
         if not all(a <= u for a, u in zip(alt, ust)):
             return False, "goruntu.hsv_alt_" + son_ek + " her kanalda hsv_ust_" + son_ek + " değerinden büyük olamaz"
-    for ad in ("morfoloji_cekirdek_px", "maks_reddedilen_sayisi", "kare_kose_sayisi", "ucgen_kose_sayisi",
-               "debug_cizgi_kalinlik_px", "debug_capraz_boyut_px", "debug_yazi_kalinlik_px",
-               "canli_pencere_bekleme_ms", "canli_pencere_hud_kalinlik_px", "canli_pencere_hud_satir_aralik_px"):
+    for ad in ("morfoloji_cekirdek_px", "maks_reddedilen_sayisi"):
         if not (tam_sayi_mi(goruntu_ayar.get(ad)) and goruntu_ayar[ad] > 0):
             return False, "goruntu." + ad + " eksik/hatalı (pozitif tam sayı)"
-    for ad in ("morfoloji_acma_iterasyon", "morfoloji_kapama_iterasyon", "debug_yazi_ofset_px",
-               "canli_pencere_hud_x_px", "canli_pencere_hud_y_px"):
+    for ad in ("morfoloji_acma_iterasyon", "morfoloji_kapama_iterasyon"):
         if not (tam_sayi_mi(goruntu_ayar.get(ad)) and goruntu_ayar[ad] >= 0):
             return False, "goruntu." + ad + " eksik/hatalı (negatif olmayan tam sayı)"
     for ad in ("ret_rapor_min_alan_px", "min_alan_px", "maks_alan_px", "approx_epsilon_orani",
-               "min_solidity", "min_en_boy_orani", "maks_en_boy_orani", "min_extent", "debug_yazi_olcegi",
-               "hedef_kenar_m", "dinamik_alan_alt_carpan", "dinamik_alan_ust_carpan", "canli_pencere_hud_olcek"):
+               "min_solidity", "min_en_boy_orani", "maks_en_boy_orani", "min_extent",
+               "hedef_kenar_m", "dinamik_alan_alt_carpan", "dinamik_alan_ust_carpan"):
         if not (sayi_mi(goruntu_ayar.get(ad)) and goruntu_ayar[ad] > 0):
             return False, "goruntu." + ad + " eksik/hatalı (pozitif sayı)"
     if not isinstance(goruntu_ayar.get("canli_pencere_aktif"), bool):
         return False, "goruntu.canli_pencere_aktif eksik/hatalı (bool)"
-    if not (isinstance(goruntu_ayar.get("canli_pencere_adi"), str) and len(goruntu_ayar["canli_pencere_adi"]) > 0):
-        return False, "goruntu.canli_pencere_adi eksik/hatalı (metin)"
     if goruntu_ayar["maks_alan_px"] <= goruntu_ayar["min_alan_px"]:
         return False, "goruntu.maks_alan_px, min_alan_px değerinden büyük olmalı"
     if goruntu_ayar["dinamik_alan_alt_carpan"] >= goruntu_ayar["dinamik_alan_ust_carpan"]:
         return False, "goruntu.dinamik_alan_alt_carpan, dinamik_alan_ust_carpan değerinden küçük olmalı"
     if goruntu_ayar["maks_en_boy_orani"] < goruntu_ayar["min_en_boy_orani"]:
         return False, "goruntu.maks_en_boy_orani, min_en_boy_orani değerinden küçük olamaz"
-    if goruntu_ayar["kare_kose_sayisi"] == goruntu_ayar["ucgen_kose_sayisi"]:
-        return False, "goruntu.kare_kose_sayisi ile ucgen_kose_sayisi aynı olamaz"
     for ad in ("min_solidity", "min_extent"):
         if goruntu_ayar[ad] > 1.0:
             return False, "goruntu." + ad + " 1.0 değerini aşamaz"
-    for ad in ("debug_renk_kabul_bgr", "debug_renk_ucgen_bgr", "debug_renk_diger_bgr",
-               "canli_pencere_merkez_renk_bgr", "canli_pencere_hud_renk_bgr", "canli_pencere_uyari_renk_bgr"):
-        if not kanal_listesi_gecerli_mi(goruntu_ayar.get(ad), kanal_adlari):
-            return False, "goruntu." + ad + " eksik/hatalı (BGR, uint8 tam sayılar)"
     return True, "GORUNTU_AYARLARI_GECERLI"
 
 
@@ -208,12 +210,12 @@ def kamera_kapat(durum):
 
 
 def kamera_baslat(kamera_ayar):
-    ok, baglama = gz_baglama_hazirla(kamera_ayar["transport_modul_adaylari"], kamera_ayar["msgs_modul_adaylari"])
+    ok, baglama = gz_baglama_hazirla(_TRANSPORT_MODUL_ADAYLARI, _MSGS_MODUL_ADAYLARI)
     if not ok:
         return False, baglama
     durum = {
         "kilit": threading.Lock(), "node": baglama["node"], "topic": kamera_ayar["topic"],
-        "formatlar": kamera_ayar["kare_formatlari"],
+        "formatlar": _KARE_FORMATLARI,
         "genislik": kamera_ayar["genislik_px"], "yukseklik": kamera_ayar["yukseklik_px"],
         "kare": None, "zaman": None, "sayac": 0, "hata_sayisi": 0, "son_hata": None, "kapali": False,
         "ayrinti": baglama["ayrinti"],
@@ -273,8 +275,8 @@ def aday_degerlendir(kontur, alan, goruntu_ayar, min_alan_px, maks_alan_px):
         kose = len(yaklasik)
         bilgi["kose_sayisi"] = kose
 
-        if kose != goruntu_ayar["kare_kose_sayisi"]:
-            if kose == goruntu_ayar["ucgen_kose_sayisi"]:
+        if kose != _KARE_KOSE_SAYISI:
+            if kose == _UCGEN_KOSE_SAYISI:
                 bilgi["neden"] = "UCGEN(kose=" + str(kose) + ")"
             else:
                 bilgi["neden"] = "KOSE_SAYISI(" + str(kose) + ")"
@@ -451,25 +453,19 @@ def tespit_ciz(kare_bgr, tespit, goruntu_ayar):
         return False, "CIZIM_KARE_GECERSIZ"
     try:
         cizim = kare_bgr.copy()
-        kalinlik = goruntu_ayar["debug_cizgi_kalinlik_px"]
-        ofset = goruntu_ayar["debug_yazi_ofset_px"]
         for ret in tespit.get("reddedilenler", []):
-            if ret["neden"].startswith("UCGEN"):
-                renk = tuple(goruntu_ayar["debug_renk_ucgen_bgr"])
-            else:
-                renk = tuple(goruntu_ayar["debug_renk_diger_bgr"])
-            cv2.polylines(cizim, [ret["kontur"]], True, renk, kalinlik)
-            org = (int(ret["merkez"][0]) + ofset, int(ret["merkez"][1]) - ofset)
+            renk = _DEBUG_RENK_UCGEN_BGR if ret["neden"].startswith("UCGEN") else _DEBUG_RENK_DIGER_BGR
+            cv2.polylines(cizim, [ret["kontur"]], True, renk, _DEBUG_CIZGI_KALINLIK_PX)
+            org = (int(ret["merkez"][0]) + _DEBUG_YAZI_OFSET_PX, int(ret["merkez"][1]) - _DEBUG_YAZI_OFSET_PX)
             cv2.putText(cizim, "RED:" + ret["neden"], org, cv2.FONT_HERSHEY_SIMPLEX,
-                        goruntu_ayar["debug_yazi_olcegi"], renk, goruntu_ayar["debug_yazi_kalinlik_px"])
+                        _DEBUG_YAZI_OLCEGI, renk, _DEBUG_YAZI_KALINLIK_PX)
         if tespit.get("bulundu"):
-            renk = tuple(goruntu_ayar["debug_renk_kabul_bgr"])
-            cv2.polylines(cizim, [tespit["kutu"]], True, renk, kalinlik)
-            cv2.drawMarker(cizim, (int(tespit["u"]), int(tespit["v"])), renk, cv2.MARKER_TILTED_CROSS,
-                           goruntu_ayar["debug_capraz_boyut_px"], kalinlik)
-            org = (int(tespit["u"]) + ofset, int(tespit["v"]) - ofset)
+            cv2.polylines(cizim, [tespit["kutu"]], True, _DEBUG_RENK_KABUL_BGR, _DEBUG_CIZGI_KALINLIK_PX)
+            cv2.drawMarker(cizim, (int(tespit["u"]), int(tespit["v"])), _DEBUG_RENK_KABUL_BGR,
+                           cv2.MARKER_TILTED_CROSS, _DEBUG_CAPRAZ_BOYUT_PX, _DEBUG_CIZGI_KALINLIK_PX)
+            org = (int(tespit["u"]) + _DEBUG_YAZI_OFSET_PX, int(tespit["v"]) - _DEBUG_YAZI_OFSET_PX)
             cv2.putText(cizim, "KARE", org, cv2.FONT_HERSHEY_SIMPLEX,
-                        goruntu_ayar["debug_yazi_olcegi"], renk, goruntu_ayar["debug_yazi_kalinlik_px"])
+                        _DEBUG_YAZI_OLCEGI, _DEBUG_RENK_KABUL_BGR, _DEBUG_YAZI_KALINLIK_PX)
     except Exception as hata:
         return False, "CIZIM_ISTISNASI: " + str(hata)
     return True, cizim
@@ -492,7 +488,7 @@ def canli_pencere_baslat(goruntu_ayar):
     if not goruntu_ayar["canli_pencere_aktif"]:
         return True, "CANLI_PENCERE_PASIF"
     try:
-        cv2.namedWindow(goruntu_ayar["canli_pencere_adi"], cv2.WINDOW_NORMAL)
+        cv2.namedWindow(_CANLI_PENCERE_ADI, cv2.WINDOW_NORMAL)
     except Exception as hata:
         return False, "CANLI_PENCERE_ACILAMADI: " + str(hata)
     return True, "CANLI_PENCERE_ACILDI"
@@ -506,21 +502,17 @@ def canli_pencere_goster(kare_bgr, tespit, kamera_ayar, goruntu_ayar, hud_satirl
         return False, cizim
     try:
         merkez = (int(kamera_ayar["cx"]), int(kamera_ayar["cy"]))
-        cv2.drawMarker(cizim, merkez, tuple(goruntu_ayar["canli_pencere_merkez_renk_bgr"]),
-                       cv2.MARKER_CROSS, goruntu_ayar["debug_capraz_boyut_px"],
-                       goruntu_ayar["debug_cizgi_kalinlik_px"])
-        x = goruntu_ayar["canli_pencere_hud_x_px"]
-        y_bas = goruntu_ayar["canli_pencere_hud_y_px"]
-        aralik = goruntu_ayar["canli_pencere_hud_satir_aralik_px"]
+        cv2.drawMarker(cizim, merkez, _CANLI_PENCERE_MERKEZ_RENK_BGR,
+                       cv2.MARKER_CROSS, _DEBUG_CAPRAZ_BOYUT_PX, _DEBUG_CIZGI_KALINLIK_PX)
         for sira, satir in enumerate(hud_satirlari):
-            renk = tuple(goruntu_ayar["canli_pencere_uyari_renk_bgr"]
-                         if (uyari_aktif and satir.startswith("UYARI"))
-                         else goruntu_ayar["canli_pencere_hud_renk_bgr"])
-            cv2.putText(cizim, satir, (x, y_bas + sira * aralik), cv2.FONT_HERSHEY_SIMPLEX,
-                        goruntu_ayar["canli_pencere_hud_olcek"], renk,
-                        goruntu_ayar["canli_pencere_hud_kalinlik_px"])
-        cv2.imshow(goruntu_ayar["canli_pencere_adi"], cizim)
-        cv2.waitKey(goruntu_ayar["canli_pencere_bekleme_ms"])
+            renk = (_CANLI_PENCERE_UYARI_RENK_BGR
+                    if (uyari_aktif and satir.startswith("UYARI"))
+                    else _CANLI_PENCERE_HUD_RENK_BGR)
+            cv2.putText(cizim, satir,
+                        (_CANLI_PENCERE_HUD_X_PX, _CANLI_PENCERE_HUD_Y_PX + sira * _CANLI_PENCERE_HUD_SATIR_ARALIK_PX),
+                        cv2.FONT_HERSHEY_SIMPLEX, _CANLI_PENCERE_HUD_OLCEK, renk, _CANLI_PENCERE_HUD_KALINLIK_PX)
+        cv2.imshow(_CANLI_PENCERE_ADI, cizim)
+        cv2.waitKey(_CANLI_PENCERE_BEKLEME_MS)
     except Exception as hata:
         return False, "CANLI_PENCERE_GOSTERME_HATASI: " + str(hata)
     return True, "CANLI_PENCERE_GUNCELLENDI"

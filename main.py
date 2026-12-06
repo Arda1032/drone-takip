@@ -109,7 +109,7 @@ KAMERA_BEKLEME_POLL_SN = 0.05
 # Hedef platform yüzeyinin yerden yüksekliği (m)
 KAMERA_PLATFORM_YUKSEKLIGI_M = 0.12
 # Piksel->metre dönüşümü için gereken en düşük etkili irtifa (m)
-KAMERA_MIN_ETKILI_IRTIFA_M = 1.0
+KAMERA_MIN_ETKILI_IRTIFA_M = 0.5
 # Kamera görüntü eksenlerinden gövde eksenlerine işaret eşlemesi
 KAMERA_ILERI_EKSEN_ISARETI = -1.0
 KAMERA_SAG_EKSEN_ISARETI = 1.0
@@ -137,7 +137,7 @@ GORUNTU_RET_RAPOR_MIN_ALAN_PX = 40.0
 GORUNTU_MAKS_REDDEDILEN = 10
 # Kontur alanı için sabit alt ve üst sınırlar (piksel^2)
 GORUNTU_MIN_ALAN_PX = 250.0
-GORUNTU_MAKS_ALAN_PX = 150000.0
+GORUNTU_MAKS_ALAN_PX = 290000.0
 # Hedef kare platformun gerçek kenar uzunluğu (m)
 GORUNTU_HEDEF_KENAR_M = 2.0
 # İrtifaya bağlı beklenen alan için alt/üst kabul çarpanları
@@ -223,7 +223,7 @@ TAKIP_DEBUG_SON_ALCAK_DOSYASI = "debug_tespit_son_alcak.png"
 # 7) INIS VE KAYIP
 # ==============================================================================
 # Platform durma tespiti: hız eşiği (m/s), konum yarıçapı (m) ve onay süresi (sn)
-INIS_DURMA_HIZ_ESIGI_MPS = 0.15
+INIS_DURMA_HIZ_ESIGI_MPS = 0.1
 INIS_DURMA_KONUM_YARICAP_M = 0.25
 INIS_DURMA_ONAY_SURESI_SN = 2.5
 # Platformun tekrar harekete geçtiğini gösteren histerezis eşikleri
@@ -238,8 +238,8 @@ INIS_ARAMA_YUKSELME_M = 5.0
 INIS_ARAMA_MAKS_IRTIFA_M = 25.0
 INIS_ARAMA_YUKSELME_HIZI_MPS = 1.0
 # Son ortalama hedef irtifası (m) ve kabul bandı (+/- m)
-INIS_SON_YAKLASMA_IRTIFASI_M = 2.0
-INIS_SON_IRTIFA_BANT_M = 0.2
+INIS_SON_YAKLASMA_IRTIFASI_M = 1.15
+INIS_SON_IRTIFA_BANT_M = 0.15
 # Son ortalama yatay/dikey kazançlar, ölü bant ve alçalma parametreleri
 INIS_SON_KP_YATAY = 0.5
 INIS_SON_KI_YATAY = 0.05
@@ -247,7 +247,7 @@ INIS_SON_KD_YATAY = 0.12
 INIS_SON_I_MAKS_MPS = 0.25
 INIS_SON_KP_DIKEY = 0.5
 INIS_SON_OLU_BANT_M = 0.08
-INIS_SON_ALCALMA_HATA_M = 0.30
+INIS_SON_ALCALMA_HATA_M = 0.25
 INIS_SON_ALCALMA_HIZI_MPS = 0.4
 # LAND öncesi son iniş onay kriterleri (hata, drone hızı, onay süresi, fren süresi)
 INIS_YATAY_TOLERANS_M = 0.18

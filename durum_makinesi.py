@@ -400,12 +400,13 @@ def adim_son_ortalama(dm, ctx, inis_ayar, takip_ayar, ucus_ayar, sonuc):
     sonuc["vn"] = pid_sonuc["vn"]
     sonuc["ve"] = pid_sonuc["ve"]
 
-    if irtifa > hedef_irtifa + inis_ayar["son_irtifa_bant_m"]:
-        if yatay <= inis_ayar["son_alcalma_hata_m"]:
-            sonuc["vd"] = min(inis_ayar["son_alcalma_hizi_mps"],
-                              inis_ayar["son_kp_dikey"] * (irtifa - hedef_irtifa))
-        else:
-            sonuc["vd"] = 0.0
+    dur_ortala = False
+    if irtifa > hedef_irtifa and yatay > inis_ayar["son_alcalma_hata_m"]:
+        sonuc["vd"] = 0.0
+        dur_ortala = True
+    elif irtifa > hedef_irtifa + inis_ayar["son_irtifa_bant_m"]:
+        sonuc["vd"] = min(inis_ayar["son_alcalma_hizi_mps"],
+                          inis_ayar["son_kp_dikey"] * (irtifa - hedef_irtifa))
     else:
         sonuc["vd"] = inis_ayar["son_kp_dikey"] * (irtifa - hedef_irtifa)
 
@@ -415,7 +416,8 @@ def adim_son_ortalama(dm, ctx, inis_ayar, takip_ayar, ucus_ayar, sonuc):
              and drone_hizi <= inis_ayar["inis_maks_drone_hizi_mps"])
     if not kosul:
         dm["inis_onay_baslangic"] = None
-        sonuc["neden"] = "SON_ORTALAMA(h=" + str(round(irtifa, _ONDALIK)) + ", v=" + str(round(drone_hizi, _ONDALIK)) + ")"
+        etiket = "SON_ORTALAMA_DUR_ORTALA" if dur_ortala else "SON_ORTALAMA"
+        sonuc["neden"] = etiket + "(h=" + str(round(irtifa, _ONDALIK)) + ", v=" + str(round(drone_hizi, _ONDALIK)) + ")"
         return True, "SON_ORTALAMA_ADIMI_TAMAM"
     if dm["inis_onay_baslangic"] is None:
         dm["inis_onay_baslangic"] = simdi
