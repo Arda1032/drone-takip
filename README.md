@@ -221,3 +221,10 @@ ANALİZ SONUCU: BAŞARISIZ
 
 
 `
+
+
+| Senaryo | Takip Ort (m) | Takip Maks (m) | Kayıp (adet) | Kayıp Süre (sn) | İniş Hatası (m) |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `ucus_05` (0.5 m/s) | 0.213 | 0.324 | 3 | 4.850 | 0.032 |
+| `ucus_10` (1.0 m/s) | 0.391 | 0.598 | 2 | 3.600 | 0.023 |
+| `ucus_anlik_kacis` | 0.376 | 4.752 | 2 | 6.250 | 0.007 |
