@@ -18,7 +18,7 @@ def takip_ayar_dogrula(takip_ayar, ucus_ayar):
     ]
     negatif_olmayan = ["kp_ff", "olu_bant_m", "gimbal_yerlesme_suresi_sn", "i_maks_mps", "ki_yatay", "kd_yatay"]
     pozitif_tam = ["feedforward_min_ornek"]
-    metin = ["debug_yuksek_dosyasi", "debug_alcak_dosyasi"]
+    metin = ["debug_yuksek_dosyasi", "debug_alcak_dosyasi", "debug_son_alcak_dosyasi"]
 
     if not isinstance(takip_ayar, dict) or not isinstance(ucus_ayar, dict):
         return False, "'takip' ve 'ucus' bölümleri sözlük olmalı"
@@ -36,8 +36,11 @@ def takip_ayar_dogrula(takip_ayar, ucus_ayar):
     for ad in metin:
         if not (isinstance(takip_ayar.get(ad), str) and len(takip_ayar[ad]) > 0):
             return False, "takip." + ad + " eksik/hatalı (metin)"
-    if takip_ayar["debug_yuksek_dosyasi"] == takip_ayar["debug_alcak_dosyasi"]:
-        return False, "takip.debug_yuksek_dosyasi ile debug_alcak_dosyasi farklı olmalı"
+    debug_dosyalari = [takip_ayar["debug_yuksek_dosyasi"],
+                       takip_ayar["debug_alcak_dosyasi"],
+                       takip_ayar["debug_son_alcak_dosyasi"]]
+    if len(set(debug_dosyalari)) != len(debug_dosyalari):
+        return False, "takip.debug_*_dosyasi adları birbirinden farklı olmalı"
 
     if takip_ayar["alpha"] > 1.0:
         return False, "takip.alpha 1.0 değerini aşamaz"

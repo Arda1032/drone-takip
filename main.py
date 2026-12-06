@@ -217,12 +217,6 @@ TAKIP_YATAY_TOLERANS_M = 0.5
 TAKIP_DEBUG_YUKSEK_DOSYASI = "debug_tespit_yuksek.png"
 TAKIP_DEBUG_ALCAK_DOSYASI = "debug_tespit_alcak.png"
 TAKIP_DEBUG_SON_ALCAK_DOSYASI = "debug_tespit_son_alcak.png"
-# PID sabitleri
-TAKIP_KI_YATAY = 0.05
-TAKIP_KD_YATAY = 0.12
-TAKIP_I_MAKS_MPS = 0.4
-TAKIP_D_FILTRE_ALPHA = 0.3
-
 
 
 # ==============================================================================
@@ -829,6 +823,50 @@ def algi_adimi(baglanti, kamera_durumu, kamera_ayar, goruntu_ayar, mav_ayar):
     return True, {"hazir": True, "neden": "", "telem": telem, "kare": kare["kare"], "kare_no": kare["kare_no"],
                   "kare_zaman": kare["zaman"], "tespit": tespit}
 
+def debug_kaydet_adimi(dbg, algi, tespit, alcakta, irtifa, durum_adi, takip_ayar, inis_ayar, goruntu_ayar):
+    """Yüksek / alçak / son-alçak debug görüntülerini ilk uygun karede bir kez kaydeder."""
+    if not tespit["bulundu"]:
+        return True, "DEBUG_ATLANDI"
+
+    def kaydet(etiket, dosya):
+        ok, mesaj = g.debug_goruntu_kaydet(algi["kare"], tespit, dosya, goruntu_ayar)
+        dbg["ok"] = dbg["ok"] and ok
+        print("[DEBUG-" + etiket + "] " + str(ok) + " | " + mesaj)
+
+    if not alcakta:
+        ucgen_var = any(r["neden"].startswith("UCGEN") for r in tespit["reddedilenler"])
+        if ucgen_var and not dbg["yuksek_tam"]:
+            kaydet("YUKSEK", takip_ayar["debug_yuksek_dosyasi"])
+            dbg["yuksek"] = True
+            dbg["yuksek_tam"] = True
+        elif not dbg["yuksek"]:
+            kaydet("YUKSEK", takip_ayar["debug_yuksek_dosyasi"])
+            dbg["yuksek"] = True
+    if alcakta and not dbg["alcak"]:
+        kaydet("ALCAK", takip_ayar["debug_alcak_dosyasi"])
+        dbg["alcak"] = True
+    if (not dbg["son_alcak"] and durum_adi == "SON_ORTALAMA"
+            and irtifa <= inis_ayar["son_yaklasma_irtifasi_m"] + inis_ayar["son_irtifa_bant_m"]):
+        kaydet("SON-ALCAK", takip_ayar["debug_son_alcak_dosyasi"])
+        dbg["son_alcak"] = True
+    return True, "DEBUG_ADIMI_TAMAM"
+
+
+def kayip_testi_uygula(kt, inis_ayar, simdi, bant_ilk_zaman, tespit_var):
+    """Yapay görüntü kesintisi: belirli süre tespiti zorla kapatır. (True, yeni_tespit_var)"""
+    if not inis_ayar["kayip_test_aktif"] or kt["bitti"] or bant_ilk_zaman is None:
+        return True, tespit_var
+    if simdi - bant_ilk_zaman < inis_ayar["kayip_test_gecikme_sn"]:
+        return True, tespit_var
+    if kt["baslangic"] is None:
+        kt["baslangic"] = simdi
+        print("[KAYIP-TEST] tespit zorla kapatıldı (" + str(inis_ayar["kayip_test_sure_sn"]) + " sn)")
+    if simdi - kt["baslangic"] < inis_ayar["kayip_test_sure_sn"]:
+        return True, False
+    kt["bitti"] = True
+    print("[KAYIP-TEST] bitti, tespit serbest")
+    return True, tespit_var
+
 
 def gorev_dongusu(baglanti, kamera_durumu, takip_ayar, inis_ayar, kamera_ayar, goruntu_ayar, ucus_ayar, mav_ayar,
                   kayit_durumu, kayit_ayar, gorev_t0, tarama_ayar, tetik_yolu, pencere):
@@ -1066,14 +1104,14 @@ def gorev_dongusu(baglanti, kamera_durumu, takip_ayar, inis_ayar, kamera_ayar, g
     if ortalama_hz < ucus_ayar["min_hiz_komut_hz"]:
         return False, ("HIZ_KOMUT_HZ_YETERSIZ: ortalama=" + str(ortalama_hz) + " Hz < min="
                        + str(ucus_ayar["min_hiz_komut_hz"]) + " Hz")
-    if not (yuksek_kare_kaydedildi and alcak_kaydedildi and debug_ok):
-        return False, "DEBUG_GORUNTUSU_KAYDEDILEMEDI (görev çıktısı doğrulanamadı)"
+    
     if alcak_adet == 0:
         return False, "ALCAK_IRTIFA_METRIGI_YOK"
     return True, {"ortalama_hz": ortalama_hz, "gecmis": dm["gecmis"], "tespit_sayisi": tespit_sayisi,
                   "ucgen_ret_gozlemi": ucgen_ret_sayisi, "min_irtifa_m": min_irtifa, "sure_sn": sure,
                   "adim": adim, "alcak_ort_hata_m": alcak_toplam / alcak_adet, "alcak_maks_hata_m": alcak_maks,
-                  "son_olcum_ned": son_olcum, "cipa": (dm["cipa_n"], dm["cipa_e"])}
+                  "son_olcum_ned": son_olcum, "cipa": (dm["cipa_n"], dm["cipa_e"]),
+                  "debug_tamam": dbg["ok"] and dbg["yuksek"] and dbg["alcak"]}
 
 
 def gorev_adimlari(baglanti, kamera_durumu, mav, ucus, kamera, goruntu, takip_ayar, inis_ayar, kayit_ayar,
@@ -1112,6 +1150,8 @@ def gorev_adimlari(baglanti, kamera_durumu, mav, ucus, kamera, goruntu, takip_ay
     print("  Tespit adımı / üçgen ret   : " + str(sonuc["tespit_sayisi"]) + " / " + str(sonuc["ucgen_ret_gozlemi"]))
     print("  Minimum irtifa             : " + str(round(sonuc["min_irtifa_m"], ondalik)) + " m")
     print("  Süre (sn) / adım           : " + str(round(sonuc["sure_sn"], ondalik)) + " / " + str(sonuc["adim"]))
+    if not sonuc["debug_tamam"]:
+        print("[UYARI] Debug görüntüleri eksik/kaydedilemedi (görev başarısını etkilemez)")
 
     ok, sonuc = d.platforma_in_ve_dogrula(baglanti, inis_ayar, ucus, mav)
     if not ok:
