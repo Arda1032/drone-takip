@@ -192,8 +192,8 @@ TAKIP_IRTIFA_BANT_M = 0.4
 TAKIP_GIMBAL_PITCH_DEG = -90.0
 TAKIP_GIMBAL_YERLESME_SN = 2.0
 # 2D Alpha-Beta hedef hız kestiricisi kazançları
-TAKIP_ALPHA = 0.5
-TAKIP_BETA = 0.15
+TAKIP_ALPHA = 0.3
+TAKIP_BETA = 0.04
 # Kestirici en küçük dt ve uzun kopma sonrası sıfırlama eşiği (sn)
 TAKIP_KESTIRICI_MIN_DT_SN = 0.015
 TAKIP_KESTIRICI_SIFIRLAMA_DT_SN = 1.0
@@ -203,10 +203,10 @@ TAKIP_MAKS_KESTIRIM_HIZI_MPS = 2.5
 TAKIP_FF_MIN_ORNEK = 10
 # Yatay oransal kazanç, ileri besleme katsayısı ve ölü bant (m)
 TAKIP_KP_YATAY = 0.5
-TAKIP_KI_YATAY = 0.05
-TAKIP_KD_YATAY = 0.12
-TAKIP_I_MAKS_MPS = 0.4
-TAKIP_D_FILTRE_ALPHA = 0.3
+TAKIP_KI_YATAY = 0.025
+TAKIP_KD_YATAY = 0.06
+TAKIP_I_MAKS_MPS = 0.15
+TAKIP_D_FILTRE_ALPHA = 0.15
 TAKIP_KP_FF = 1.0
 TAKIP_OLU_BANT_M = 0.15
 # Dikey kazanç ve huni (kademeli alçalma) parametreleri
@@ -236,9 +236,10 @@ INIS_DURMA_BOZULMA_HIZ_MPS = 0.35
 INIS_YENIDEN_YAKALAMA_ADIM = 3
 # Hedef kaybında tahmini takip süresi (sn), toplam arama süresi (sn), +yükselme (m), tavan (m) ve yükselme hızı (m/s)
 INIS_TAHMINI_TAKIP_SURESI_SN = 2.0
+INIS_TAKIP_KACIRMA_TOLERANS_SN = 0.6
 INIS_ARAMA_TIMEOUT_SN = 20.0
 INIS_ARAMA_YUKSELME_M = 5.0
-INIS_ARAMA_MAKS_IRTIFA_M = 25.0
+INIS_ARAMA_MAKS_IRTIFA_M = 18.0
 INIS_ARAMA_YUKSELME_HIZI_MPS = 1.0
 # Son ortalama hedef irtifası (m) ve kabul bandı (+/- m)
 INIS_SON_YAKLASMA_IRTIFASI_M = 1.15
@@ -285,7 +286,7 @@ HEDEF_BASLANGIC_Y = -26.0
 HEDEF_BASLANGIC_Z = 0.1
 HEDEF_BASLANGIC_YAW_DEG = 0.0
 # Normal senaryo yörünge parametreleri (hız, düz mesafe, yay yarıçapı/açısı, yön, bekleme)
-HEDEF_HIZ_MPS = 1.0
+HEDEF_HIZ_MPS = 0.5
 HEDEF_DUZ_MESAFE_M = 20.0
 HEDEF_YAY_YARICAP_M = 10.0
 HEDEF_YAY_ACISI_DEG = 90.0
@@ -294,17 +295,17 @@ HEDEF_SABIT_SURE_SN = 30.0
 HEDEF_DURDUKTAN_SONRA_BEKLEME_SN = 5.0
 # Kayıp senaryosu (ön takip + yüksek hızlı kaçış) parametreleri
 KAYIP_ON_TAKIP_AKTIF = True
-KAYIP_ON_TAKIP_HIZ_MPS = 1.0
+KAYIP_ON_TAKIP_HIZ_MPS = 0.5
 KAYIP_ON_TAKIP_SURE_SN = 28.0
 KAYIP_KACIS_HIZ_MPS = 3.0
 KAYIP_KACIS_MESAFE_M = 120.0
 KAYIP_KACIS_YON_DEG = 0.0
-# Anlık kaçış senaryosu (0.5 m/s -> 1.5 sn 3.0 m/s -> 0.5 m/s -> durma) parametreleri
+# Anlık kaçış senaryosu (0.5 m/s -> 2.5 sn 4.0 m/s -> 0.5 m/s -> durma) parametreleri
 ANLIK_KACIS_NORMAL_HIZ_MPS = 0.5
-ANLIK_KACIS_ON_TAKIP_SURE_SN = 28.0
-ANLIK_KACIS_HIZ_MPS = 3.0
-ANLIK_KACIS_SURE_SN = 1.5
-ANLIK_KACIS_SONRASI_SURE_SN = 25.0
+ANLIK_KACIS_ON_TAKIP_SURE_SN = 32.0
+ANLIK_KACIS_HIZ_MPS = 4.0
+ANLIK_KACIS_SURE_SN = 2.5
+ANLIK_KACIS_SONRASI_SURE_SN = 19.5
 ANLIK_KACIS_YON_DEG = 0.0
 # Platform hareket döngüsü frekans ve zaman aşımı ayarları
 HEDEF_GUNCELLEME_HZ = 20.0
@@ -509,6 +510,7 @@ def ayarlari_getir():
             "kayip_test_gecikme_sn": KAYIP_TEST_GECIKME_SN,
             "kayip_test_sure_sn": KAYIP_TEST_SURE_SN,
             "ilerleme_log_aralik_adim": GOREV_LOG_ARALIK_ADIM,
+            "takip_kacirma_tolerans_sn": INIS_TAKIP_KACIRMA_TOLERANS_SN,
         },
         "dunya": {"dunya_adi": DUNYA_ADI},
         "hedef_model": {"hedef_model_adi": HEDEF_MODEL_ADI},

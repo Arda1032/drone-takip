@@ -1,10 +1,9 @@
-# -*- coding: utf-8 -*-
 """
 baglanti.py - Aşama 2A: ArduPilot SITL için çift MAVLink istemcisi (pymavlink).
 
 - komut_master     : yalnızca komut + COMMAND_ACK (bloklayan, timeout'lu). Telemetri için KULLANILMAZ.
 - telemetri_master : yalnızca LOCAL_POSITION_NED / ATTITUDE / HEARTBEAT (bloklamayan, en yeni veri).
-Tüm sayısal değerler ayarlar.json "mavlink" ve "ucus" bölümlerinden parametre olarak gelir.
+Ayarlar main.py sabitlerinden sözlük olarak gelir.
 Tüm fonksiyonlar bool veya (bool, veri) döner ve çağrıldığı her yerde kontrol edilir.
 """
 
@@ -34,7 +33,7 @@ def ayar_dogrula(mav_ayar, ucus_ayar):
     mav_pozitif_tam = ["maks_kuyruk_temizleme_adimi", "maks_komut_kuyruk_temizleme_adimi"]
     ucus_metin = ["kalkis_modu", "rtl_modu"]
     ucus_pozitif = [
-        "kalkis_irtifasi_m", "irtifa_tolerans_m", "kalkis_timeout_sn", "maks_yatay_hiz_mps",
+        "irtifa_tolerans_m", "kalkis_timeout_sn", "maks_yatay_hiz_mps",
         "maks_yukselme_hizi_mps", "maks_alcalma_hizi_mps", "hiz_komut_hz", "min_hiz_komut_hz",
         "hiz_dogrulama_tolerans_mps", "rtl_timeout_sn",
     ]

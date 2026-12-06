@@ -2,66 +2,45 @@
 """
 baglanti_test.py - baglanti.py için bağımsız doğrulama.
 Akış: bağlan -> kalkış -> gimbal -> kısa yatay hız + durma -> güvenli RTL.
-Herhangi bir adım False dönerse / istisna / Ctrl+C olursa finally içinde guvenli_rtl() çağrılır.
-Kullanım: python3 baglanti_test.py [--ayar ayarlar.json]
+Kullanım: python3 baglanti_test.py
 """
 
-import argparse
-import json
-import os
 import sys
 
 import baglanti as b
+from main import ayarlari_getir
 
-
-def ayar_oku(yol):
-    if not os.path.isfile(yol):
-        return False, "Ayar dosyası bulunamadı: " + yol
-    try:
-        with open(yol, "r", encoding="utf-8") as dosya:
-            veri = json.load(dosya)
-    except (OSError, ValueError) as hata:
-        return False, "Ayar dosyası okunamadı/bozuk: " + str(hata)
-    for bolum in ("mavlink", "ucus"):
-        if not isinstance(veri.get(bolum), dict):
-            return False, "ayarlar.json'da eksik bölüm: " + bolum
-    return True, veri
-
-
-def test_ayar_dogrula(ucus):
-    pozitif = ["test_hiz_sure_sn", "test_durma_sure_sn"]
-    serbest = ["test_gimbal_pitch_deg", "test_vn_mps", "test_ve_mps", "test_vd_mps"]
-    for ad in pozitif:
-        if not (ad in ucus and b.sayi_mi(ucus[ad]) and ucus[ad] > 0):
-            return False, "ucus." + ad + " eksik/hatalı (pozitif sayı bekleniyor)"
-    for ad in serbest:
-        if not (ad in ucus and b.sayi_mi(ucus[ad])):
-            return False, "ucus." + ad + " eksik/hatalı (sayı bekleniyor)"
-    return True, "TEST_AYARLARI_GECERLI"
+# Test senaryosuna özel sabitler
+TEST_KALKIS_IRTIFASI_M = 5.0
+TEST_GIMBAL_PITCH_DEG = -90.0
+TEST_VN_MPS = 1.0
+TEST_VE_MPS = 0.0
+TEST_VD_MPS = 0.0
+TEST_HIZ_SURE_SN = 2.0
+TEST_DURMA_SURE_SN = 2.0
 
 
 def adimlari_calistir(baglanti, mav, ucus, durum):
     durum["ucus_basladi"] = True
 
-    ok, mesaj = b.kalkis_yap(baglanti, ucus["kalkis_irtifasi_m"], ucus, mav)
+    ok, mesaj = b.kalkis_yap(baglanti, TEST_KALKIS_IRTIFASI_M, ucus, mav)
     print("[KALKIS] " + str(ok) + " | " + str(mesaj))
     if not ok:
         return False
 
-    ok, mesaj = b.gimbal_egim_ayarla(baglanti, ucus["test_gimbal_pitch_deg"], mav)
+    ok, mesaj = b.gimbal_egim_ayarla(baglanti, TEST_GIMBAL_PITCH_DEG, mav)
     print("[GIMBAL] " + str(ok) + " | " + str(mesaj))
     if not ok:
         return False
 
     ok, sonuc = b.hiz_komutu_sureli_uygula(
-        baglanti, ucus["test_vn_mps"], ucus["test_ve_mps"], ucus["test_vd_mps"],
-        ucus["test_hiz_sure_sn"], ucus, mav)
+        baglanti, TEST_VN_MPS, TEST_VE_MPS, TEST_VD_MPS, TEST_HIZ_SURE_SN, ucus, mav)
     print("[HIZ] " + str(ok) + " | " + str(sonuc))
     if not ok:
         return False
 
     ok, sonuc = b.hiz_komutu_sureli_uygula(
-        baglanti, 0.0, 0.0, 0.0, ucus["test_durma_sure_sn"], ucus, mav)
+        baglanti, 0.0, 0.0, 0.0, TEST_DURMA_SURE_SN, ucus, mav)
     print("[DURMA] " + str(ok) + " | " + str(sonuc))
     if not ok:
         return False
@@ -106,26 +85,12 @@ def test_calistir(mav, ucus):
 
 
 def main():
-    ayristirici = argparse.ArgumentParser(description="Aşama 2A bağlantı testi")
-    ayristirici.add_argument(
-        "--ayar", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "ayarlar.json"))
-    argumanlar = ayristirici.parse_args()
-
-    ok, veri = ayar_oku(argumanlar.ayar)
-    if not ok:
-        print("[HATA] " + str(veri))
-        return False
+    veri = ayarlari_getir()
     mav, ucus = veri["mavlink"], veri["ucus"]
-
     ok, mesaj = b.ayar_dogrula(mav, ucus)
     if not ok:
         print("[HATA] " + mesaj)
         return False
-    ok, mesaj = test_ayar_dogrula(ucus)
-    if not ok:
-        print("[HATA] " + mesaj)
-        return False
-
     sonuc = test_calistir(mav, ucus)
     print("TEST SONUCU: " + ("BAŞARILI" if sonuc else "BAŞARISIZ"))
     return sonuc
