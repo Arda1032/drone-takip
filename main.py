@@ -172,8 +172,11 @@ TARAMA_VARIS_TOLERANS_M = 1.5
 TARAMA_TESPIT_ONAY_ADIM = 3
 # Platform hareket tetiğinin gönderileceği tarama noktası indeksi
 TARAMA_TETIK_WP_INDEKSI = 2
-# Tarama geçiş noktaları [kuzey_m, dogu_m] (NED)
-TARAMA_NOKTALARI_NED = [[10.0, 0.0], [0.0, 12.0], [-24.0, 12.0], [-24.0, 35.0]]
+# Taranacak alan boyutları (m), alan merkezi [kuzey_m, dogu_m] (NED) ve şerit örtüşme oranı (0..1)
+TARAMA_ALAN_KUZEY_M = 40.0
+TARAMA_ALAN_DOGU_M = 40.0
+TARAMA_MERKEZ_NED = [-15.0, 10.0]
+TARAMA_ORTUSME_ORANI = 0.30
 
 
 # ==============================================================================
@@ -356,7 +359,7 @@ _GOREV_CSV_KOLONLAR = [
 
 def ayarlari_getir():
     """Üstteki BÜYÜK_HARF sabitleri modüllerin beklediği sözlük yapısında toplar."""
-    return {
+    sonuc = {
         "mavlink": {
             "komut_adresi": MAV_KOMUT_ADRESI,
             "telemetri_adresi": MAV_TELEMETRI_ADRESI,
@@ -437,7 +440,10 @@ def ayarlari_getir():
             "varis_tolerans_m": TARAMA_VARIS_TOLERANS_M,
             "tespit_onay_adim": TARAMA_TESPIT_ONAY_ADIM,
             "tetik_wp_indeksi": TARAMA_TETIK_WP_INDEKSI,
-            "noktalar_ned": [list(n) for n in TARAMA_NOKTALARI_NED],
+            "alan_kuzey_m": TARAMA_ALAN_KUZEY_M,
+            "alan_dogu_m": TARAMA_ALAN_DOGU_M,
+            "merkez_ned": list(TARAMA_MERKEZ_NED),
+            "ortusme_orani": TARAMA_ORTUSME_ORANI,
         },
         "takip": {
             "baslangic_irtifasi_m": TAKIP_BASLANGIC_IRTIFASI_M,
@@ -581,6 +587,15 @@ def ayarlari_getir():
         },
     }
 
+    ok, tarama_plani = d.tarama_noktalari_uret(sonuc["tarama"], sonuc["kamera"])
+    if ok:
+        sonuc["tarama"]["noktalar_ned"] = tarama_plani["noktalar_ned"]
+        sonuc["tarama"]["yer_genisligi_m"] = tarama_plani["yer_genisligi_m"]
+        sonuc["tarama"]["serit_araligi_m"] = tarama_plani["serit_araligi_m"]
+        sonuc["tarama"]["serit_sayisi"] = tarama_plani["serit_sayisi"]
+    else:
+        sonuc["tarama"]["noktalar_ned"] = []
+    return sonuc
 
 def gorev_kaydi_ayar_dogrula(kayit_ayar):
     if not isinstance(kayit_ayar, dict):
@@ -1281,6 +1296,12 @@ def main():
     if not ok:
         print("[HATA] " + mesaj)
         return False
+    if tarama_ayar["aktif"]:
+            print("[TARAMA-PLAN] " + str(tarama_ayar["alan_kuzey_m"]) + "x" + str(tarama_ayar["alan_dogu_m"])
+                  + " m | ortusme=" + str(int(tarama_ayar["ortusme_orani"] * 100)) + "%"
+                  + " | yer_genisligi=" + str(round(tarama_ayar["yer_genisligi_m"], _ONDALIK)) + " m"
+                  + " | serit_araligi=" + str(round(tarama_ayar["serit_araligi_m"], _ONDALIK)) + " m"
+                  + " | noktalar=" + str(tarama_ayar["noktalar_ned"]))
     ok, mesaj = senkron_ayar_dogrula(senkron_ayar)
     if not ok:
         print("[HATA] " + mesaj)

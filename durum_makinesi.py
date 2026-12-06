@@ -78,14 +78,78 @@ def inis_ayar_dogrula(inis_ayar, takip_ayar, ucus_ayar):
     return True, "INIS_AYARLARI_GECERLI"
 
 
+def tarama_noktalari_uret(tarama_ayar, kamera_ayar):
+    """Kamera FOV, tarama irtifası ve örtüşme oranından 40x40 m zikzak (lawnmower) noktaları üretir."""
+    if not (isinstance(tarama_ayar, dict) and isinstance(kamera_ayar, dict)):
+        return False, "'tarama' ve 'kamera' bölümleri sözlük olmalı"
+    for ad in ("irtifa_m", "alan_kuzey_m", "alan_dogu_m"):
+        if not (b.sayi_mi(tarama_ayar.get(ad)) and tarama_ayar[ad] > 0):
+            return False, "tarama." + ad + " eksik/hatalı (pozitif sayı)"
+    ortusme = tarama_ayar.get("ortusme_orani")
+    if not (b.sayi_mi(ortusme) and 0.0 <= ortusme < 1.0):
+        return False, "tarama.ortusme_orani 0 ile 1 arasında olmalı"
+    merkez = tarama_ayar.get("merkez_ned")
+    if not (isinstance(merkez, list) and len(merkez) == 2 and all(b.sayi_mi(e) for e in merkez)):
+        return False, "tarama.merkez_ned [n, e] biçiminde iki sayı olmalı"
+    for ad in ("fov_yatay_deg", "fy"):
+        if not (b.sayi_mi(kamera_ayar.get(ad)) and kamera_ayar[ad] > 0):
+            return False, "kamera." + ad + " eksik/hatalı (pozitif sayı)"
+    if kamera_ayar["fov_yatay_deg"] >= 180.0:
+        return False, "kamera.fov_yatay_deg 180 dereceden küçük olmalı"
+    if not (b.tam_sayi_mi(kamera_ayar.get("yukseklik_px")) and kamera_ayar["yukseklik_px"] > 0):
+        return False, "kamera.yukseklik_px eksik/hatalı (pozitif tam sayı)"
+
+    irtifa = tarama_ayar["irtifa_m"]
+    yer_yatay_m = 2.0 * irtifa * math.tan(math.radians(kamera_ayar["fov_yatay_deg"]) / 2.0)
+    yer_dikey_m = irtifa * kamera_ayar["yukseklik_px"] / kamera_ayar["fy"]
+    yer_genisligi_m = min(yer_yatay_m, yer_dikey_m)
+    serit_araligi_m = yer_genisligi_m * (1.0 - ortusme)
+
+    alan_kuzey = tarama_ayar["alan_kuzey_m"]
+    alan_dogu = tarama_ayar["alan_dogu_m"]
+    merkez_n, merkez_e = merkez
+    if alan_kuzey <= yer_genisligi_m:
+        serit_sayisi = 1
+    else:
+        serit_sayisi = 1 + math.ceil((alan_kuzey - yer_genisligi_m) / serit_araligi_m)
+
+    e_min = merkez_e - alan_dogu / 2.0
+    e_max = merkez_e + alan_dogu / 2.0
+    ilk_n = merkez_n + ((serit_sayisi - 1) * serit_araligi_m) / 2.0
+
+    noktalar = []
+    for i in range(serit_sayisi):
+        n = round(ilk_n - i * serit_araligi_m, _ONDALIK)
+        if i % 2 == 0:
+            noktalar.append([n, round(e_min, _ONDALIK)])
+            noktalar.append([n, round(e_max, _ONDALIK)])
+        else:
+            noktalar.append([n, round(e_max, _ONDALIK)])
+            noktalar.append([n, round(e_min, _ONDALIK)])
+
+    return True, {
+        "yer_yatay_m": yer_yatay_m,
+        "yer_dikey_m": yer_dikey_m,
+        "yer_genisligi_m": yer_genisligi_m,
+        "serit_araligi_m": serit_araligi_m,
+        "serit_sayisi": serit_sayisi,
+        "noktalar_ned": noktalar,
+    }
+
 def tarama_ayar_dogrula(tarama_ayar, takip_ayar, ucus_ayar):
     if not (isinstance(tarama_ayar, dict) and isinstance(takip_ayar, dict) and isinstance(ucus_ayar, dict)):
         return False, "'tarama', 'takip' ve 'ucus' bölümleri sözlük olmalı"
     if not isinstance(tarama_ayar.get("aktif"), bool):
         return False, "tarama.aktif eksik/hatalı (bool)"
-    for ad in ("irtifa_m", "hiz_mps", "kp_yatay", "kp_dikey", "varis_tolerans_m"):
+    for ad in ("irtifa_m", "hiz_mps", "kp_yatay", "kp_dikey", "varis_tolerans_m",
+               "alan_kuzey_m", "alan_dogu_m"):
         if not (b.sayi_mi(tarama_ayar.get(ad)) and tarama_ayar[ad] > 0):
             return False, "tarama." + ad + " eksik/hatalı (pozitif sayı)"
+    if not (b.sayi_mi(tarama_ayar.get("ortusme_orani")) and 0.0 <= tarama_ayar["ortusme_orani"] < 1.0):
+        return False, "tarama.ortusme_orani eksik/hatalı (0 ile 1 arasında sayı)"
+    merkez = tarama_ayar.get("merkez_ned")
+    if not (isinstance(merkez, list) and len(merkez) == 2 and all(b.sayi_mi(e) for e in merkez)):
+        return False, "tarama.merkez_ned [n, e] biçiminde iki sayı olmalı"
     if not (b.tam_sayi_mi(tarama_ayar.get("tespit_onay_adim")) and tarama_ayar["tespit_onay_adim"] > 0):
         return False, "tarama.tespit_onay_adim eksik/hatalı (pozitif tam sayı)"
     noktalar = tarama_ayar.get("noktalar_ned")
