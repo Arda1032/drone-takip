@@ -296,6 +296,13 @@ KAYIP_ON_TAKIP_SURE_SN = 28.0
 KAYIP_KACIS_HIZ_MPS = 3.0
 KAYIP_KACIS_MESAFE_M = 120.0
 KAYIP_KACIS_YON_DEG = 0.0
+# Anlık kaçış senaryosu (0.5 m/s -> 1.5 sn 3.0 m/s -> 0.5 m/s -> durma) parametreleri
+ANLIK_KACIS_NORMAL_HIZ_MPS = 0.5
+ANLIK_KACIS_ON_TAKIP_SURE_SN = 28.0
+ANLIK_KACIS_HIZ_MPS = 3.0
+ANLIK_KACIS_SURE_SN = 1.5
+ANLIK_KACIS_SONRASI_SURE_SN = 25.0
+ANLIK_KACIS_YON_DEG = 0.0
 # Platform hareket döngüsü frekans ve zaman aşımı ayarları
 HEDEF_GUNCELLEME_HZ = 20.0
 HEDEF_MIN_HZ = 10.0
@@ -521,6 +528,14 @@ def ayarlari_getir():
             "kacis_hiz_mps": KAYIP_KACIS_HIZ_MPS,
             "kacis_mesafe_m": KAYIP_KACIS_MESAFE_M,
             "kacis_yon_deg": KAYIP_KACIS_YON_DEG,
+        },
+        "anlik_kacis_senaryosu": {
+            "normal_hiz_mps": ANLIK_KACIS_NORMAL_HIZ_MPS,
+            "on_takip_sure_sn": ANLIK_KACIS_ON_TAKIP_SURE_SN,
+            "kacis_hiz_mps": ANLIK_KACIS_HIZ_MPS,
+            "kacis_sure_sn": ANLIK_KACIS_SURE_SN,
+            "sonrasi_sure_sn": ANLIK_KACIS_SONRASI_SURE_SN,
+            "kacis_yon_deg": ANLIK_KACIS_YON_DEG,
         },
         "zamanlama": {
             "guncelleme_hz": HEDEF_GUNCELLEME_HZ,
@@ -886,19 +901,13 @@ def gorev_dongusu(baglanti, kamera_durumu, takip_ayar, inis_ayar, kamera_ayar, g
     alcak_toplam = 0.0
     alcak_adet = 0
     alcak_maks = 0.0
-    yuksek_kare_kaydedildi = False
-    yuksek_tam_kaydedildi = False
-    alcak_kaydedildi = False
-    debug_ok = True
     telem_kayip_baslangic = None
     bant_ilk_zaman = None
-    kayip_test_baslangic = None
-    kayip_test_bitti = False
     inis_hazir = False
     tetik_verildi = False
     son_olcum = None
-    son_alcak_kaydedildi = False
-    son_alcak_dosyasi = takip_ayar.get("debug_son_alcak_dosyasi")
+    dbg = {"yuksek": False, "yuksek_tam": False, "alcak": False, "son_alcak": False, "ok": True}
+    kayip_test = {"baslangic": None, "bitti": False}
 
     ok, kestirici = t.kestirici_olustur()
     if not ok:
@@ -951,48 +960,16 @@ def gorev_dongusu(baglanti, kamera_durumu, takip_ayar, inis_ayar, kamera_ayar, g
             olcum = None
             if algi["hazir"]:
                 tespit = algi["tespit"]
-                ucgen_var = any(r["neden"].startswith("UCGEN") for r in tespit["reddedilenler"])
                 ucgen_ret_sayisi += sum(1 for r in tespit["reddedilenler"] if r["neden"].startswith("UCGEN"))
-
-                if tespit["bulundu"] and not alcakta:
-                    if ucgen_var and not yuksek_tam_kaydedildi:
-                        ok, mesaj = g.debug_goruntu_kaydet(
-                            algi["kare"], tespit, takip_ayar["debug_yuksek_dosyasi"], goruntu_ayar)
-                        yuksek_kare_kaydedildi = True
-                        yuksek_tam_kaydedildi = True
-                        debug_ok = debug_ok and ok
-                        print("[DEBUG-YUKSEK] " + str(ok) + " | " + mesaj)
-                    elif not yuksek_kare_kaydedildi:
-                        ok, mesaj = g.debug_goruntu_kaydet(
-                            algi["kare"], tespit, takip_ayar["debug_yuksek_dosyasi"], goruntu_ayar)
-                        yuksek_kare_kaydedildi = True
-                        debug_ok = debug_ok and ok
-                        print("[DEBUG-YUKSEK] " + str(ok) + " | " + mesaj)
-                if tespit["bulundu"] and alcakta and not alcak_kaydedildi:
-                    ok, mesaj = g.debug_goruntu_kaydet(
-                        algi["kare"], tespit, takip_ayar["debug_alcak_dosyasi"], goruntu_ayar)
-                    alcak_kaydedildi = True
-                    debug_ok = debug_ok and ok
-                    print("[DEBUG-ALCAK] " + str(ok) + " | " + mesaj)
-                if (son_alcak_dosyasi is not None and tespit["bulundu"] and not son_alcak_kaydedildi
-                        and dm["durum"] == "SON_ORTALAMA"
-                        and irtifa <= inis_ayar["son_yaklasma_irtifasi_m"] + inis_ayar["son_irtifa_bant_m"]):
-                    ok, mesaj = g.debug_goruntu_kaydet(algi["kare"], tespit, son_alcak_dosyasi, goruntu_ayar)
-                    son_alcak_kaydedildi = True
-                    debug_ok = debug_ok and ok
-                    print("[DEBUG-SON-ALCAK] " + str(ok) + " | " + mesaj)
+                ok, mesaj = debug_kaydet_adimi(dbg, algi, tespit, alcakta, irtifa, dm["durum"],
+                                               takip_ayar, inis_ayar, goruntu_ayar)
+                if not ok:
+                    return False, "DEBUG_HATASI: " + str(mesaj)
                 tespit_var = tespit["bulundu"]
 
-            if (inis_ayar["kayip_test_aktif"] and not kayip_test_bitti and bant_ilk_zaman is not None
-                    and simdi - bant_ilk_zaman >= inis_ayar["kayip_test_gecikme_sn"]):
-                if kayip_test_baslangic is None:
-                    kayip_test_baslangic = simdi
-                    print("[KAYIP-TEST] tespit zorla kapatıldı (" + str(inis_ayar["kayip_test_sure_sn"]) + " sn)")
-                if simdi - kayip_test_baslangic < inis_ayar["kayip_test_sure_sn"]:
-                    tespit_var = False
-                else:
-                    kayip_test_bitti = True
-                    print("[KAYIP-TEST] bitti, tespit serbest")
+            ok, tespit_var = kayip_testi_uygula(kayip_test, inis_ayar, simdi, bant_ilk_zaman, tespit_var)
+            if not ok:
+                return False, "KAYIP_TEST_HATASI: " + str(tespit_var)
 
             if tespit_var:
                 ok, hata = g.pikselden_ned_hataya(tespit["u"], tespit["v"], irtifa, telem["attitude"], kamera_ayar)
@@ -1269,8 +1246,8 @@ def gorev_calistir(mav, ucus, kamera, goruntu, takip_ayar, inis_ayar, kayit_ayar
 
 def main():
     ayristirici = argparse.ArgumentParser(description="Tam otonom görev: tarama, takip, kayıp kurtarma ve platforma iniş")
-    ayristirici.add_argument("--senaryo", choices=("normal", "kayip"), default="normal",
-                             help="hedef_hareket.py senaryosu (kayip: 3.0 m/s fiziksel hedef kaybı)")
+    ayristirici.add_argument("--senaryo", choices=("normal", "kayip", "anlik_kacis"), default="normal",
+                             help="hedef_hareket.py senaryosu (normal, kayip veya anlik_kacis)")
     ayristirici.add_argument("--harici-hedef", action="store_true",
                              help="hedef_hareket.py alt sürecini başlatma (ayrı terminalden elle çalıştırıldı)")
     argumanlar = ayristirici.parse_args()
