@@ -409,16 +409,16 @@ def gimbal_egim_ayarla(baglanti, pitch_deg, mav_ayar):
 # --------------------------------------------------------------------------
 # Hız komutları
 # --------------------------------------------------------------------------
-def hiz_komutu_gonder(baglanti, vn, ve, vd, limit_ayar):
-    for ad, deger in (("vn", vn), ("ve", ve), ("vd", vd)):
+def hiz_komutu_gonder(baglanti, ileri, sag, asagi, limit_ayar):
+    for ad, deger in (("ileri", ileri), ("sag", sag), ("asagi", asagi)):
         if not sayi_mi(deger):
             return False, "HIZ_GECERSIZ: " + ad + " sonlu sayı değil"
-    yatay = math.hypot(vn, ve)
+    yatay = math.hypot(ileri, sag)
     if yatay > limit_ayar["maks_yatay_hiz_mps"]:
         oran = limit_ayar["maks_yatay_hiz_mps"] / yatay
-        vn = vn * oran
-        ve = ve * oran
-    vd = min(max(vd, -limit_ayar["maks_yukselme_hizi_mps"]), limit_ayar["maks_alcalma_hizi_mps"])
+        ileri = ileri * oran
+        sag = sag * oran
+    asagi = min(max(asagi, -limit_ayar["maks_yukselme_hizi_mps"]), limit_ayar["maks_alcalma_hizi_mps"])
 
     tm = mavutil.mavlink
     tip_maskesi = (
@@ -431,11 +431,11 @@ def hiz_komutu_gonder(baglanti, vn, ve, vd, limit_ayar):
     try:
         baglanti["komut_master"].mav.set_position_target_local_ned_send(
             0, baglanti["hedef_sistem"], baglanti["hedef_bilesen"],
-            tm.MAV_FRAME_LOCAL_NED, tip_maskesi,
-            0, 0, 0, vn, ve, vd, 0, 0, 0, 0, 0)
+            tm.MAV_FRAME_BODY_NED, tip_maskesi,
+            0, 0, 0, ileri, sag, asagi, 0, 0, 0, 0, 0)
     except Exception as hata:
         return False, "HIZ_KOMUTU_GONDERILEMEDI: " + str(hata)
-    return True, (vn, ve, vd)
+    return True, (ileri, sag, asagi)
 
 
 def hiz_komutu_sureli_uygula(baglanti, vn, ve, vd, sure_sn, limit_ayar, mav_ayar):
