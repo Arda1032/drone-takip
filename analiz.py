@@ -376,6 +376,77 @@ def inis_dogrula(es, analiz_ayar, goruntu_ayar, gk):
     }
 
 
+def adim_yaniti_hesapla(kayitlar, durma_esigi=0.1):
+    """
+    İlk TAKIP yaklaşımından adım yanıtı metriklerini hesaplar:
+    - baslangic_mesafe_m: ilk eşleşen TAKIP anındaki yatay hedef mesafesi (d0)
+    - yukselme_suresi_sn: %10 -> %90 ilerleme yükselme süresi (rise time, lineer interpolasyonlu)
+    - asma_m / asma_yuzde: başlangıç hedef doğrultusu boyunca hedefi geçme miktarı (overshoot)
+    """
+    ilk_indeks = None
+    for i, k in enumerate(kayitlar):
+        if k["durum"] == _TAKIP_DURUM_ADI and k["eslesti"]:
+            ilk_indeks = i
+            break
+    if ilk_indeks is None:
+        return None
+
+    ilk = kayitlar[ilk_indeks]
+    r_n0 = ilk["gercek_hata_n"]
+    r_e0 = ilk["gercek_hata_e"]
+    d0 = math.hypot(r_n0, r_e0)
+    if d0 < 0.3:
+        return None
+    u_n = r_n0 / d0
+    u_e = r_e0 / d0
+
+    seri = []
+    hareketli_goruldu = False
+    t90_gecici = None
+    for k in kayitlar[ilk_indeks:]:
+        if k["durum"] == "TARAMA":
+            break
+        if t90_gecici is not None and k["durum"] not in (_TAKIP_DURUM_ADI, "SON_ORTALAMA"):
+            break
+        if not k["eslesti"]:
+            continue
+        if k["hedef_hiz"] is not None and k["hedef_hiz"] > durma_esigi:
+            hareketli_goruldu = True
+        e_par = k["gercek_hata_n"] * u_n + k["gercek_hata_e"] * u_e
+        ilerleme = 1.0 - (e_par / d0)
+        if t90_gecici is None and ilerleme >= 0.90:
+            t90_gecici = k["elapsed"]
+        if hareketli_goruldu and t90_gecici is not None and (k["elapsed"] - t90_gecici) > 8.0:
+            break
+        seri.append((k["elapsed"], e_par, ilerleme))
+
+    if len(seri) < 2:
+        return None
+
+    def esik_zamani(esik):
+        for (t_a, _ea, p_a), (t_b, _eb, p_b) in zip(seri, seri[1:]):
+            if p_a >= esik:
+                return t_a
+            if p_b >= esik:
+                dp = p_b - p_a
+                if dp <= 0.0:
+                    return t_b
+                return t_a + (esik - p_a) * (t_b - t_a) / dp
+        return None
+
+    t10 = esik_zamani(0.10)
+    t90 = esik_zamani(0.90)
+    yukselme_suresi = None if (t10 is None or t90 is None or t90 < t10) else (t90 - t10)
+    asma_m = max(0.0, max(-e_par for _t, e_par, _p in seri))
+    asma_yuzde = 100.0 * asma_m / d0
+    return {
+        "baslangic_mesafe_m": d0,
+        "yukselme_suresi_sn": yukselme_suresi,
+        "asma_m": asma_m,
+        "asma_yuzde": asma_yuzde,
+    }
+
+
 def metrikleri_hesapla(es, analiz_ayar, goruntu_ayar, takip_ayar, ucus_ayar, inis_ayar=None):
     gk = _GOREV_KOLONLARI
     kayitlar = es["kayitlar"]
@@ -404,8 +475,11 @@ def metrikleri_hesapla(es, analiz_ayar, goruntu_ayar, takip_ayar, ucus_ayar, ini
     ust_irtifa = takip_ayar["takip_irtifasi_m"] + takip_ayar["irtifa_ust_bant_m"]
     alt_irtifa = takip_ayar["takip_irtifasi_m"] - takip_ayar["irtifa_alt_bant_m"]
 
-    alcak = [k for k in kayitlar if k["irtifa"] is not None and k["irtifa"] <= ust_irtifa
-             and k["durum"] == _TAKIP_DURUM_ADI]
+    alcak = [
+        k for k in kayitlar
+        if k["irtifa"] is not None and alt_irtifa <= k["irtifa"] <= ust_irtifa
+        and k["durum"] == _TAKIP_DURUM_ADI
+    ]
     alcak_eslesen = [k for k in alcak if k["eslesti"]]
     ok_g, gercek_ist = istatistik([k["gercek_yatay"] for k in alcak_eslesen])
     ok_k, kamera_ist = istatistik([k["kam_yatay"] for k in alcak if k["tespit_var"] and k["kam_yatay"] is not None])
@@ -430,6 +504,7 @@ def metrikleri_hesapla(es, analiz_ayar, goruntu_ayar, takip_ayar, ucus_ayar, ini
     ok_hm_px, hareketli_3m_px = istatistik(
         [k["piksel_hatasi_px"] for k in hareketli_3m if k["tespit_var"] and k["piksel_hatasi_px"] is not None]
     )
+    adim_yaniti = adim_yaniti_hesapla(kayitlar, durma_esigi=durma_esigi)
 
     kayip_sayisi = 1 if (len(kayitlar) > 0 and kayitlar[0]["durum"] == _KAYIP_DURUM_ADI) else 0
     kayip_sayisi += sum(1 for g in gecisler if g["kime"] == _KAYIP_DURUM_ADI)
@@ -453,6 +528,7 @@ def metrikleri_hesapla(es, analiz_ayar, goruntu_ayar, takip_ayar, ucus_ayar, ini
             "gercek_yatay_hata_m": hareketli_3m_ist if ok_hm else None,
             "piksel_hatasi_px": hareketli_3m_px if ok_hm_px else None,
         },
+        "adim_yaniti": adim_yaniti,
         "pid_bilesenleri": pid_ozet,
         "kayip_sayisi": kayip_sayisi,
         "toplam_kayip_suresi_sn": toplam_kayip_suresi,
@@ -688,6 +764,11 @@ def rapor_yazdir(met, kriterler, basarili, analiz_ayar):
     print("  Kestirici hız hatası ort    : " + y(alcak["kestirici_hiz_hatasi_ortalama_mps"]) + " m/s")
     hm = met["hareketli_3m_takip"]["gercek_yatay_hata_m"]
     print("  Hareketli 3m ort/maks       : " + (y(hm["ortalama"]) + " / " + y(hm["maks"]) if hm else "-") + " m")
+    ay = met.get("adim_yaniti")
+    if ay is not None:
+        print("Adım yanıtı (ilk TAKIP, d0=" + y(ay["baslangic_mesafe_m"]) + " m):")
+        print("  Yükselme süresi (%10-%90)   : " + y(ay["yukselme_suresi_sn"]) + " sn")
+        print("  Aşma (overshoot)            : " + y(ay["asma_m"]) + " m (%" + y(ay["asma_yuzde"]) + ")")
     pid = met["pid_bilesenleri"]
     if pid is not None:
         print("PID bileşenleri (ort |.| ve maks |.|, m/s):")
@@ -769,13 +850,14 @@ def karsilastirma_tablosu_yazdir(satirlar):
 
     basliklar = [
         "Senaryo", "Takip Ort (m)", "Takip Maks (m)", "Hata Ort (px)",
-        "Kayıp", "Kayıp (sn)", "İniş (m)",
+        "Rise (sn)", "Aşma (%)", "Kayıp", "Kayıp (sn)", "İniş (m)",
         "PID_X |P|/|I|/|D|", "PID_Y |P|/|I|/|D|",
     ]
     matris = []
     for s in satirlar:
         matris.append([
             s["senaryo"], fmt(s["takip_ort_m"]), fmt(s["takip_maks_m"]), fmt(s["hata_ort_px"], 1),
+            fmt(s["rise_sn"], 2), fmt(s["asma_yuzde"], 1),
             str(s["kayip_sayisi"]), fmt(s["kayip_sure_sn"]), fmt(s["inis_hata_m"]),
             s["pid_x_ozet"], s["pid_y_ozet"],
         ])
@@ -815,11 +897,14 @@ def klasorleri_karsilastir(veri, klasorler):
             px_ist = met["alcak_takip"]["piksel_hatasi_px"]
         inis = met["inis"]
         pid = met["pid_bilesenleri"]
+        ay = met.get("adim_yaniti")
         satirlar.append({
             "senaryo": os.path.basename(os.path.normpath(klasor)),
             "takip_ort_m": None if takip_ist is None else takip_ist["ortalama"],
             "takip_maks_m": None if takip_ist is None else takip_ist["maks"],
             "hata_ort_px": None if px_ist is None else px_ist["ortalama"],
+            "rise_sn": None if ay is None else ay["yukselme_suresi_sn"],
+            "asma_yuzde": None if ay is None else ay["asma_yuzde"],
             "kayip_sayisi": met["kayip_sayisi"],
             "kayip_sure_sn": met["toplam_kayip_suresi_sn"],
             "inis_hata_m": None if inis is None else inis["inis_merkez_hatasi_m"],
