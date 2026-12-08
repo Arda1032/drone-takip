@@ -256,7 +256,8 @@ def kayba_gec(dm, ctx, inis_ayar, ucus_ayar, neden, sonuc):
     ok, mesaj = gecis_yap(dm, "KAYIP_KURTARMA", simdi, neden)
     if not ok:
         return False, mesaj
-    dm["kayip_baslangic"] = simdi
+    kayip_baslangic = simdi if dm["son_tespit_t"] is None else dm["son_tespit_t"]
+    dm["kayip_baslangic"] = kayip_baslangic
     dm["kayip_hedef_irtifa_m"] = min(
         ctx["telem"]["irtifa_m"] + inis_ayar["arama_yukselme_m"],
         inis_ayar["arama_maks_irtifa_m"],
@@ -275,9 +276,10 @@ def kayba_gec(dm, ctx, inis_ayar, ucus_ayar, neden, sonuc):
     else:
         dm["kayip_n"] = dm["son_hedef_n"]
         dm["kayip_e"] = dm["son_hedef_e"]
-    dm["kayip_ref_t"] = simdi if dm["son_tespit_t"] is None else dm["son_tespit_t"]
+    dm["kayip_ref_t"] = kayip_baslangic
     dm["yeniden_yakalama_sayaci"] = 0
-    sonuc["ileri"], sonuc["sag"] = kayip_yatay_komut(dm, ctx, inis_ayar, ucus_ayar, 0.0)
+    kayip_sure = max(0.0, simdi - kayip_baslangic)
+    sonuc["ileri"], sonuc["sag"] = kayip_yatay_komut(dm, ctx, inis_ayar, ucus_ayar, kayip_sure)
     sonuc["vd"] = 0.0
     sonuc["gecis_mesaji"] = mesaj
     sonuc["neden"] = neden
@@ -482,6 +484,10 @@ def adim_kayip(dm, ctx, inis_ayar, takip_ayar, ucus_ayar, sonuc):
             if not ok:
                 return False, komut
         else:
+            baslangic = simdi if dm["kayip_baslangic"] is None else dm["kayip_baslangic"]
+            kayip_sure = max(0.0, simdi - baslangic)
+            sonuc["ileri"], sonuc["sag"] = kayip_yatay_komut(dm, ctx, inis_ayar, ucus_ayar, kayip_sure)
+            sonuc["vd"] = 0.0
             sonuc["neden"] = ("YENIDEN_YAKALAMA(" + str(dm["yeniden_yakalama_sayaci"]) + "/"
                               + str(inis_ayar["yeniden_yakalama_adim"]) + ")")
         return True, "KAYIP_ADIMI_TAMAM"
@@ -525,6 +531,19 @@ def adim_son_ortalama(dm, ctx, inis_ayar, takip_ayar, ucus_ayar, sonuc):
     """
     simdi = ctx["simdi"]
     if not ctx["tespit_var"]:
+        if dm["son_tespit_t"] is None:
+            dm["son_tespit_t"] = simdi
+        kacirma_sn = simdi - dm["son_tespit_t"]
+        if kacirma_sn <= inis_ayar["takip_kacirma_tolerans_sn"]:
+            if dm["cipa_n"] is not None and dm["cipa_e"] is not None:
+                ned = ctx["telem"]["ned"]
+                vn = inis_ayar["kayip_kp_yatay"] * (dm["cipa_n"] - ned["x"])
+                ve = inis_ayar["kayip_kp_yatay"] * (dm["cipa_e"] - ned["y"])
+                vn, ve = _hiz_sinirla(vn, ve, ucus_ayar)
+                sonuc["ileri"], sonuc["sag"] = t.ned_den_govdeye(vn, ve, ctx["telem"]["yaw_rad"])
+            sonuc["vd"] = 0.0
+            sonuc["neden"] = "SON_ORTALAMA_KACIRMA_TOLERANSI(" + str(round(kacirma_sn, _ONDALIK)) + " sn)"
+            return True, "SON_ORTALAMA_KACIRMA_TOLERANSI"
         return kayba_gec(dm, ctx, inis_ayar, ucus_ayar, "SON_ORTALAMADA_HEDEF_YOK", sonuc)
     if dm["cipa_n"] is None:
         return False, "SON_ORTALAMA_CIPA_YOK"

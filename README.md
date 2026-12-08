@@ -192,9 +192,7 @@ AŞAMA 5 - GÖREV ANALİZ RAPORU
 Toplam süre / adım          : 77.806 sn / 1243
 Ortalama komut Hz           : 20.008 (min 10.0)
 Tespit oranı / üçgen ret    : %39.903 / 509.0
-Eşleşmeyen / telemetri yok  : 0 / 
-https://github.com/user-attachments/assets/e0886e41-c8a5-4185-87fa-ba1cbe755d6f
-
+Eşleşmeyen / telemetri yok  : 0 / 0
 Durum geçişleri:
   t=38.056 TARAMA -> TAKIP
   t=62.756 TAKIP -> KAYIP_KURTARMA
@@ -217,18 +215,16 @@ Kriterler:
   grafikler_yazildi: True
   ozet_json_yazildi: True
 ANALİZ SONUCU: BAŞARISIZ
-``
+```
 
+---
 
-`
+# Senaryo Karşılaştırması
 
-<<<<<<< HEAD
+[https://github.com/user-attachments/assets/e0886e41-c8a5-4185-87fa-ba1cbe755d6f](https://github.com/user-attachments/assets/e0886e41-c8a5-4185-87fa-ba1cbe755d6f)
 
 | Senaryo | Takip Ort (m) | Takip Maks (m) | Kayıp (adet) | Kayıp Süre (sn) | İniş Hatası (m) |
 | :--- | :---: | :---: | :---: | :---: | :---: |
 | `ucus_05` (0.5 m/s) | 0.213 | 0.324 | 3 | 4.850 | 0.032 |
 | `ucus_10` (1.0 m/s) | 0.391 | 0.598 | 2 | 3.600 | 0.023 |
 | `ucus_anlik_kacis` | 0.376 | 4.752 | 2 | 6.250 | 0.007 |
-=======
-```
->>>>>>> f0f2d22 (PID tuning, kayip kurtarma duzeltmeleri ve 3 senaryo test sonuclari eklendi)
