@@ -25,8 +25,8 @@ import takip as t
 # 0) SIK DEGISEN KONTROLCU VE SENARYO AYARLARI
 # ==============================================================================
 KONTROLCU_TIPI = "PID"                # "PID" veya "P"
-PID_X = [0.0045, 0.0, 0.0004]         # [kp, ki, kd] -> gövde sağ/sol
-PID_Y = [0.0045, 0.000001, 0.0004]    # [kp, ki, kd] -> gövde ileri/geri
+PID_X = [0.0045, 0.00002, 0.00004]         # [kp, ki, kd] -> gövde sağ/sol
+PID_Y = [0.010, 0.0001, 0.0004]    # [kp, ki, kd] -> gövde ileri/geri
 PID_INTEGRAL_SINIRI = 0.5             # m/s
 PID_CIKIS_SINIRI = 1.8                # m/s
 MERKEZ_TOLERANS_PX = 40.0
