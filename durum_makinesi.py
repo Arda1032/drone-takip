@@ -311,6 +311,7 @@ def takip_komutu(dm, ctx, takip_ayar, ucus_ayar, sonuc, hedef_irtifa_m=None, ff_
         ctx["hata_px"]["hata_x_px"], ctx["hata_px"]["hata_y_px"],
         kest, ctx["telem"], takip_ayar, dm["pid"], ctx["olcum_zaman"],
         hedef_irtifa_m=hedef_irtifa_m,
+        yeni_kare=ctx["yeni_kare"],
     )
     if not ok:
         return False, "TAKIP_HIZI_HATASI: " + str(komut)

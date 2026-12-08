@@ -29,6 +29,9 @@ KONTROLCU_TIPI = "PID"
 # (PID_X: görüntü yatay -> gövde sağ/sol, PID_Y: görüntü dikey -> gövde ileri/geri)
 PID_X = [0.0045, 0.0, 0.0004]
 PID_Y = [0.0045, 0.000001, 0.0004]
+# PID integral sınırı ve tek eksen çıkış sınırı (m/s)
+PID_INTEGRAL_SINIRI = 0.5
+PID_CIKIS_SINIRI = 1.8
 # Merkezde sayılma piksel toleransı (px) ve ardışık sabit kare sayısı
 MERKEZ_TOLERANS_PX = 40.0
 MERKEZ_SABIT_KARE = 10
@@ -155,8 +158,7 @@ TAKIP_KESTIRICI_SIFIRLAMA_DT_SN = 1.0
 TAKIP_MAKS_KESTIRIM_HIZI_MPS = 2.5
 TAKIP_FF_MIN_ORNEK = 10
 TAKIP_KP_FF = 1.0
-# PID anti-windup sınırı (m/s) ve türev EMA filtresi
-TAKIP_I_MAKS_MPS = 0.5
+# PID türev EMA filtresi
 TAKIP_D_FILTRE_ALPHA = 0.3
 # Debug ekran görüntüsü dosya adları
 TAKIP_DEBUG_YUKSEK_DOSYASI = "debug_tespit_yuksek.png"
@@ -385,7 +387,8 @@ def ayarlari_getir():
             "maks_kestirim_hizi_mps": TAKIP_MAKS_KESTIRIM_HIZI_MPS,
             "feedforward_min_ornek": TAKIP_FF_MIN_ORNEK,
             "kp_ff": TAKIP_KP_FF,
-            "i_maks_mps": TAKIP_I_MAKS_MPS,
+            "integral_siniri": PID_INTEGRAL_SINIRI,
+            "cikis_siniri": PID_CIKIS_SINIRI,
             "d_filtre_alpha": TAKIP_D_FILTRE_ALPHA,
             "debug_yuksek_dosyasi": TAKIP_DEBUG_YUKSEK_DOSYASI,
             "debug_alcak_dosyasi": TAKIP_DEBUG_ALCAK_DOSYASI,

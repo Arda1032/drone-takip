@@ -31,11 +31,12 @@ class PID:
     DT_MIN_SN = 0.001
     DT_MAKS_SN = 0.25
 
-    def __init__(self, kp, ki, kd, i_maks=1.0, d_filtre_alpha=1.0, sadece_p=False):
+    def __init__(self, kp, ki, kd, integral_siniri=1.0, cikis_siniri=None, d_filtre_alpha=1.0, sadece_p=False):
         self.kp = float(kp)
         self.ki = float(ki)
         self.kd = float(kd)
-        self.i_maks = float(i_maks)
+        self.integral_siniri = float(integral_siniri)
+        self.cikis_siniri = None if cikis_siniri is None else float(cikis_siniri)
         self.d_filtre_alpha = float(d_filtre_alpha)
         self.sadece_p = bool(sadece_p)
         self.sifirla()
@@ -58,13 +59,16 @@ class PID:
         p = self.kp * hata
 
         if self.onceki_zaman is None:
+            cikis = p
+            if self.cikis_siniri is not None:
+                cikis = max(-self.cikis_siniri, min(self.cikis_siniri, cikis))
             self.onceki_hata = hata
             self.onceki_zaman = simdi
             self.son_p = p
             self.son_i = 0.0
             self.son_d = 0.0
             self.son_dt = 0.0
-            self.son_cikis = p
+            self.son_cikis = cikis
             return self.son_cikis
 
         ham_dt = simdi - self.onceki_zaman
@@ -76,9 +80,9 @@ class PID:
             self.integral = 0.0
             self.d_filtreli = 0.0
         else:
-            if self.ki > 0.0 and self.i_maks > 0.0:
+            if self.ki > 0.0 and self.integral_siniri > 0.0:
                 yeni_i = self.integral + self.ki * hata * dt
-                self.integral = max(-self.i_maks, min(self.i_maks, yeni_i))
+                self.integral = max(-self.integral_siniri, min(self.integral_siniri, yeni_i))
             else:
                 self.integral = 0.0
             i = self.integral
@@ -90,13 +94,17 @@ class PID:
             )
             d = self.kd * self.d_filtreli
 
+        cikis = p + i + d
+        if self.cikis_siniri is not None:
+            cikis = max(-self.cikis_siniri, min(self.cikis_siniri, cikis))
+
         self.onceki_hata = hata
         self.onceki_zaman = simdi
         self.son_p = p
         self.son_i = i
         self.son_d = d
         self.son_dt = dt
-        self.son_cikis = p + i + d
+        self.son_cikis = cikis
         return self.son_cikis
 
 
@@ -107,13 +115,15 @@ def pid_cifti_olustur(takip_ayar):
     py = takip_ayar["pid_y"]
     pid_x = PID(
         px[0], px[1], px[2],
-        i_maks=takip_ayar["i_maks_mps"],
+        integral_siniri=takip_ayar["integral_siniri"],
+        cikis_siniri=takip_ayar["cikis_siniri"],
         d_filtre_alpha=takip_ayar["d_filtre_alpha"],
         sadece_p=sadece_p,
     )
     pid_y = PID(
         py[0], py[1], py[2],
-        i_maks=takip_ayar["i_maks_mps"],
+        integral_siniri=takip_ayar["integral_siniri"],
+        cikis_siniri=takip_ayar["cikis_siniri"],
         d_filtre_alpha=takip_ayar["d_filtre_alpha"],
         sadece_p=sadece_p,
     )
@@ -142,9 +152,9 @@ def takip_ayar_dogrula(takip_ayar, ucus_ayar):
         "irtifa_ust_bant_m", "irtifa_alt_bant_m",
         "alpha", "beta", "kestirici_min_dt_sn", "kestirici_sifirlama_dt_sn",
         "maks_kestirim_hizi_mps", "alcalma_hizi_mps", "yavas_yukselme_hizi_mps",
-        "merkez_tolerans_px", "d_filtre_alpha",
+        "merkez_tolerans_px", "d_filtre_alpha", "cikis_siniri",
     ]
-    negatif_olmayan = ["kp_ff", "gimbal_yerlesme_suresi_sn", "i_maks_mps"]
+    negatif_olmayan = ["kp_ff", "gimbal_yerlesme_suresi_sn", "integral_siniri"]
     pozitif_tam = ["feedforward_min_ornek", "merkez_sabit_kare"]
     metin = ["debug_yuksek_dosyasi", "debug_alcak_dosyasi", "debug_son_alcak_dosyasi"]
 
@@ -202,8 +212,10 @@ def takip_ayar_dogrula(takip_ayar, ucus_ayar):
         return False, "takip.yavas_yukselme_hizi_mps, ucus.maks_yukselme_hizi_mps değerini aşamaz"
     if takip_ayar["d_filtre_alpha"] > 1.0:
         return False, "takip.d_filtre_alpha 1.0 değerini aşamaz"
-    if takip_ayar["i_maks_mps"] > ucus_ayar["maks_yatay_hiz_mps"]:
-        return False, "takip.i_maks_mps, ucus.maks_yatay_hiz_mps değerini aşamaz"
+    if takip_ayar["cikis_siniri"] > ucus_ayar["maks_yatay_hiz_mps"]:
+        return False, "takip.cikis_siniri, ucus.maks_yatay_hiz_mps değerini aşamaz"
+    if takip_ayar["integral_siniri"] > takip_ayar["cikis_siniri"]:
+        return False, "takip.integral_siniri, takip.cikis_siniri değerini aşamaz"
     return True, "TAKIP_AYARLARI_GECERLI"
 
 
@@ -290,7 +302,7 @@ def dikey_hiz_hesapla(irtifa_m, hedef_irtifa_m, piksel_hatasi_px, takip_ayar):
     return 0.0, False
 
 
-def takip_hizi_hesapla(hata_x_px, hata_y_px, kestirim, telem, takip_ayar, pid_cifti, zaman_sn, hedef_irtifa_m=None):
+def takip_hizi_hesapla(hata_x_px, hata_y_px, kestirim, telem, takip_ayar, pid_cifti, zaman_sn, hedef_irtifa_m=None, yeni_kare=True):
     """
     Ham piksel hatalarından (hata_x_px = hedef_x - cx, hata_y_px = hedef_y - cy)
     MAV_FRAME_BODY_NED gövde hız komutu (ileri, sag, vd) üretir.
@@ -310,8 +322,12 @@ def takip_hizi_hesapla(hata_x_px, hata_y_px, kestirim, telem, takip_ayar, pid_ci
     pid_x = pid_cifti["x"]
     pid_y = pid_cifti["y"]
 
-    cikis_x = pid_x.guncelle(hata_x_px, zaman_sn)
-    cikis_y = pid_y.guncelle(hata_y_px, zaman_sn)
+    if yeni_kare or pid_x.onceki_zaman is None or pid_y.onceki_zaman is None:
+        cikis_x = pid_x.guncelle(hata_x_px, zaman_sn)
+        cikis_y = pid_y.guncelle(hata_y_px, zaman_sn)
+    else:
+        cikis_x = pid_x.son_cikis
+        cikis_y = pid_y.son_cikis
 
     isaret_x = takip_ayar["kamera_x_govde_isareti"]
     isaret_y = takip_ayar["kamera_y_govde_isareti"]
