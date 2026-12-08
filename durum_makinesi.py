@@ -249,13 +249,14 @@ def takibe_don(dm, simdi, neden, sonuc):
     return True, mesaj
 
 
-def takip_komutu(dm, ctx, takip_ayar, ucus_ayar, sonuc, hedef_irtifa_m=None, ff_aktif=True):
+def takip_komutu(dm, ctx, takip_ayar, ucus_ayar, sonuc, hedef_irtifa_m=None, ff_aktif=True, alcalma_hizi_mps=None):
     kest = ctx["kestirim"] if ff_aktif else {"hedef_vn": 0.0, "hedef_ve": 0.0, "ff_hazir": False}
     ok, komut = t.takip_hizi_hesapla(
         ctx["hata_px"]["hata_x_px"], ctx["hata_px"]["hata_y_px"],
         kest, ctx["telem"], takip_ayar, dm["pid"], ctx["olcum_zaman"],
         hedef_irtifa_m=hedef_irtifa_m,
         yeni_kare=ctx["yeni_kare"],
+        alcalma_hizi_mps=alcalma_hizi_mps,
     )
     if not ok:
         return False, "TAKIP_HIZI_HATASI: " + str(komut)
@@ -508,6 +509,7 @@ def adim_son_ortalama(dm, ctx, inis_ayar, takip_ayar, ucus_ayar, sonuc):
     ok, komut = takip_komutu(
         dm, ctx, takip_ayar, ucus_ayar, sonuc,
         hedef_irtifa_m=hedef_irtifa, ff_aktif=False,
+        alcalma_hizi_mps=inis_ayar["son_yaklasma_alcalma_hizi_mps"],
     )
     if not ok:
         return False, komut

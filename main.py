@@ -135,7 +135,8 @@ TAKIP_AYAR = {
     "takip_irtifasi_m": 3.0,
     "irtifa_ust_bant_m": 0.15,
     "irtifa_alt_bant_m": 0.50,
-    "alcalma_hizi_mps": 0.5,
+    "alcalma_hizi_mps": 1.0,
+    "yuksek_alcalma_tolerans_px": 120.0,
     "yavas_yukselme_hizi_mps": 0.25,
     "gimbal_pitch_deg": -90.0,
     "gimbal_yerlesme_suresi_sn": 2.0,
@@ -169,6 +170,7 @@ INIS_AYAR = {
     "arama_yukselme_hizi_mps": 1.0,
     "kayip_kp_yatay": 0.5,
     "son_yaklasma_irtifasi_m": 1.0,
+    "son_yaklasma_alcalma_hizi_mps": 0.5,
     "inis_maks_drone_hizi_mps": 0.25,
     "inis_modu": "LAND",
     "inis_timeout_sn": 45.0,
@@ -210,7 +212,7 @@ HEDEF_AYAR = {
 
 ANLIK_KACIS_AYAR = {
     "normal_hiz_mps": 0.5,
-    "on_takip_sure_sn": 32.0,
+    "on_takip_sure_sn": 40.0,
     "kacis_hiz_mps": 3.0,
     "kacis_sure_sn": 1.5,
     "sonrasi_sure_sn": 19.5,

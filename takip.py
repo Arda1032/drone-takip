@@ -243,27 +243,31 @@ def kestirici_guncelle(durum, olcum_n, olcum_e, zaman_sn, takip_ayar):
 # --------------------------------------------------------------------------
 # Piksel tabanlı BODY_NED takip + ileri besleme + asimetrik dikey kontrol
 # --------------------------------------------------------------------------
-def dikey_hiz_hesapla(irtifa_m, hedef_irtifa_m, piksel_hatasi_px, takip_ayar):
+def dikey_hiz_hesapla(irtifa_m, hedef_irtifa_m, piksel_hatasi_px, takip_ayar, alcalma_hizi_mps=None):
     """
-    Asimetrik dikey bant + piksel toleransı:
+    Asimetrik dikey bant + kademeli piksel toleransı:
     - Hedef irtifanın belirgin altındaysa: yavaşça yüksel.
-    - Hedef irtifanın biraz üstündeyse ve piksel hatası tolerans içindeyse: alçal.
+    - Hedef irtifanın biraz üstündeyse ve piksel hatası tolerans içindeyse: alçal
+      (yüksek irtifada > takip+2 m iken geniş toleransla hem takip edip hem alçalır).
     - Tolerans dışındaysa veya bant içindeyse: irtifayı tut (vd = 0).
     """
     ust_bant = takip_ayar["irtifa_ust_bant_m"]
     alt_bant = takip_ayar["irtifa_alt_bant_m"]
-    tol_px = takip_ayar["merkez_tolerans_px"]
+    yuksekte = irtifa_m > takip_ayar["takip_irtifasi_m"] + 2.0
+    tol_px = takip_ayar.get("yuksek_alcalma_tolerans_px", takip_ayar["merkez_tolerans_px"]) if yuksekte else takip_ayar["merkez_tolerans_px"]
+    alcalma_hizi = takip_ayar["alcalma_hizi_mps"] if alcalma_hizi_mps is None else alcalma_hizi_mps
 
     if irtifa_m < hedef_irtifa_m - alt_bant:
         return -takip_ayar["yavas_yukselme_hizi_mps"], False
     if irtifa_m > hedef_irtifa_m + ust_bant:
         if piksel_hatasi_px <= tol_px:
-            return takip_ayar["alcalma_hizi_mps"], True
+            return alcalma_hizi, True
         return 0.0, False
     return 0.0, False
 
 
-def takip_hizi_hesapla(hata_x_px, hata_y_px, kestirim, telem, takip_ayar, pid_cifti, zaman_sn, hedef_irtifa_m=None, yeni_kare=True):
+def takip_hizi_hesapla(hata_x_px, hata_y_px, kestirim, telem, takip_ayar, pid_cifti, zaman_sn,
+                       hedef_irtifa_m=None, yeni_kare=True, alcalma_hizi_mps=None):
     """
     Ham piksel hatalarından (hata_x_px = hedef_x - cx, hata_y_px = hedef_y - cy)
     MAV_FRAME_BODY_NED gövde hız komutu (ileri, sag, vd) üretir.
@@ -307,7 +311,9 @@ def takip_hizi_hesapla(hata_x_px, hata_y_px, kestirim, telem, takip_ayar, pid_ci
 
     piksel_hatasi = math.hypot(hata_x_px, hata_y_px)
     hedef_irt = takip_ayar["takip_irtifasi_m"] if hedef_irtifa_m is None else hedef_irtifa_m
-    vd, alcaliyor = dikey_hiz_hesapla(telem["irtifa_m"], hedef_irt, piksel_hatasi, takip_ayar)
+    vd, alcaliyor = dikey_hiz_hesapla(
+        telem["irtifa_m"], hedef_irt, piksel_hatasi, takip_ayar, alcalma_hizi_mps=alcalma_hizi_mps
+    )
 
     return True, {
         "ileri": ileri,
