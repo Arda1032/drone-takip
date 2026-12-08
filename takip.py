@@ -147,75 +147,36 @@ def _pid_listesi_gecerli_mi(liste):
 
 
 def takip_ayar_dogrula(takip_ayar, ucus_ayar):
-    pozitif = [
-        "baslangic_irtifasi_m", "takip_irtifasi_m",
-        "irtifa_ust_bant_m", "irtifa_alt_bant_m",
-        "alpha", "beta", "kestirici_min_dt_sn", "kestirici_sifirlama_dt_sn",
-        "maks_kestirim_hizi_mps", "alcalma_hizi_mps", "yavas_yukselme_hizi_mps",
-        "merkez_tolerans_px", "d_filtre_alpha", "cikis_siniri",
-    ]
-    negatif_olmayan = ["kp_ff", "gimbal_yerlesme_suresi_sn", "integral_siniri"]
-    pozitif_tam = ["feedforward_min_ornek", "merkez_sabit_kare"]
-    metin = ["debug_yuksek_dosyasi", "debug_alcak_dosyasi", "debug_son_alcak_dosyasi"]
-
-    if not isinstance(takip_ayar, dict) or not isinstance(ucus_ayar, dict):
-        return False, "'takip' ve 'ucus' bölümleri sözlük olmalı"
-    for ad in pozitif:
-        if not (ad in takip_ayar and sayi_mi(takip_ayar[ad]) and takip_ayar[ad] > 0):
-            return False, "takip." + ad + " eksik/hatalı (pozitif sayı)"
-    for ad in negatif_olmayan:
-        if not (ad in takip_ayar and sayi_mi(takip_ayar[ad]) and takip_ayar[ad] >= 0):
-            return False, "takip." + ad + " eksik/hatalı (negatif olmayan sayı)"
-    for ad in pozitif_tam:
-        if not (ad in takip_ayar and tam_sayi_mi(takip_ayar[ad]) and takip_ayar[ad] > 0):
-            return False, "takip." + ad + " eksik/hatalı (pozitif tam sayı)"
     if not _pid_listesi_gecerli_mi(takip_ayar.get("pid_x")):
-        return False, "takip.pid_x [kp, ki, kd] listesi olmalı (kp>0, ki>=0, kd>=0)"
+        return False, "takip.pid_x [kp, ki, kd] olmalı (kp>0, ki>=0, kd>=0)"
     if not _pid_listesi_gecerli_mi(takip_ayar.get("pid_y")):
-        return False, "takip.pid_y [kp, ki, kd] listesi olmalı (kp>0, ki>=0, kd>=0)"
+        return False, "takip.pid_y [kp, ki, kd] olmalı (kp>0, ki>=0, kd>=0)"
     if takip_ayar.get("kontrolcu_tipi") not in ("PID", "P"):
         return False, "takip.kontrolcu_tipi 'PID' veya 'P' olmalı"
-    for ad in ("kamera_x_govde_isareti", "kamera_y_govde_isareti"):
-        if takip_ayar.get(ad) not in (-1, 1, -1.0, 1.0):
-            return False, "takip." + ad + " yalnızca +1 veya -1 olmalı"
-    if not sayi_mi(takip_ayar.get("gimbal_pitch_deg")):
-        return False, "takip.gimbal_pitch_deg eksik/hatalı (sayı)"
-    for ad in metin:
-        if not (isinstance(takip_ayar.get(ad), str) and len(takip_ayar[ad]) > 0):
-            return False, "takip." + ad + " eksik/hatalı (metin)"
-
-    debug_dosyalari = [
-        takip_ayar["debug_yuksek_dosyasi"],
-        takip_ayar["debug_alcak_dosyasi"],
-        takip_ayar["debug_son_alcak_dosyasi"],
+    if (takip_ayar.get("kamera_x_govde_isareti") not in (-1, 1, -1.0, 1.0)
+            or takip_ayar.get("kamera_y_govde_isareti") not in (-1, 1, -1.0, 1.0)):
+        return False, "kamera eksen işaretleri +1 veya -1 olmalı"
+    kontroller = [
+        (0.0 < takip_ayar["beta"] <= takip_ayar["alpha"] <= 1.0, "0 < beta <= alpha <= 1 olmalı"),
+        (0.0 < takip_ayar["d_filtre_alpha"] <= 1.0, "d_filtre_alpha (0, 1] aralığında olmalı"),
+        (0.0 < takip_ayar["kestirici_min_dt_sn"] < takip_ayar["kestirici_sifirlama_dt_sn"],
+         "0 < kestirici_min_dt_sn < kestirici_sifirlama_dt_sn olmalı"),
+        (takip_ayar["baslangic_irtifasi_m"] > takip_ayar["takip_irtifasi_m"] + takip_ayar["irtifa_ust_bant_m"],
+         "baslangic_irtifasi_m > takip_irtifasi_m + irtifa_ust_bant_m olmalı"),
+        (0.0 < takip_ayar["irtifa_ust_bant_m"] < takip_ayar["irtifa_alt_bant_m"],
+         "0 < irtifa_ust_bant_m < irtifa_alt_bant_m olmalı"),
+        (0.0 < takip_ayar["alcalma_hizi_mps"] <= ucus_ayar["maks_alcalma_hizi_mps"],
+         "alcalma_hizi_mps, maks_alcalma_hizi_mps değerini aşamaz"),
+        (0.0 < takip_ayar["yavas_yukselme_hizi_mps"] <= ucus_ayar["maks_yukselme_hizi_mps"],
+         "yavas_yukselme_hizi_mps, maks_yukselme_hizi_mps değerini aşamaz"),
+        (0.0 <= takip_ayar["integral_siniri"] <= takip_ayar["cikis_siniri"] <= ucus_ayar["maks_yatay_hiz_mps"],
+         "0 <= integral_siniri <= cikis_siniri <= maks_yatay_hiz_mps olmalı"),
+        (tam_sayi_mi(takip_ayar.get("merkez_sabit_kare")) and takip_ayar["merkez_sabit_kare"] > 0,
+         "merkez_sabit_kare pozitif tam sayı olmalı"),
     ]
-    if len(set(debug_dosyalari)) != len(debug_dosyalari):
-        return False, "takip.debug_*_dosyasi adları birbirinden farklı olmalı"
-
-    if takip_ayar["alpha"] > 1.0:
-        return False, "takip.alpha 1.0 değerini aşamaz"
-    if takip_ayar["beta"] > takip_ayar["alpha"]:
-        return False, "takip.beta, alpha değerini aşamaz (kararlılık)"
-    if takip_ayar["kestirici_min_dt_sn"] >= takip_ayar["kestirici_sifirlama_dt_sn"]:
-        return False, "takip.kestirici_min_dt_sn, kestirici_sifirlama_dt_sn değerinden küçük olmalı"
-    if takip_ayar["baslangic_irtifasi_m"] <= takip_ayar["takip_irtifasi_m"] + takip_ayar["irtifa_ust_bant_m"]:
-        return False, "takip.baslangic_irtifasi_m, takip_irtifasi_m + irtifa_ust_bant_m değerinden büyük olmalı"
-    if takip_ayar["irtifa_alt_bant_m"] <= takip_ayar["irtifa_ust_bant_m"]:
-        return False, "takip.irtifa_alt_bant_m, irtifa_ust_bant_m değerinden büyük olmalı (asimetrik bant)"
-
-    for ad in ("maks_alcalma_hizi_mps", "maks_yukselme_hizi_mps", "maks_yatay_hiz_mps", "hiz_komut_hz"):
-        if not (ad in ucus_ayar and sayi_mi(ucus_ayar[ad]) and ucus_ayar[ad] > 0):
-            return False, "ucus." + ad + " eksik/hatalı"
-    if takip_ayar["alcalma_hizi_mps"] > ucus_ayar["maks_alcalma_hizi_mps"]:
-        return False, "takip.alcalma_hizi_mps, ucus.maks_alcalma_hizi_mps değerini aşamaz"
-    if takip_ayar["yavas_yukselme_hizi_mps"] > ucus_ayar["maks_yukselme_hizi_mps"]:
-        return False, "takip.yavas_yukselme_hizi_mps, ucus.maks_yukselme_hizi_mps değerini aşamaz"
-    if takip_ayar["d_filtre_alpha"] > 1.0:
-        return False, "takip.d_filtre_alpha 1.0 değerini aşamaz"
-    if takip_ayar["cikis_siniri"] > ucus_ayar["maks_yatay_hiz_mps"]:
-        return False, "takip.cikis_siniri, ucus.maks_yatay_hiz_mps değerini aşamaz"
-    if takip_ayar["integral_siniri"] > takip_ayar["cikis_siniri"]:
-        return False, "takip.integral_siniri, takip.cikis_siniri değerini aşamaz"
+    for kosul, mesaj in kontroller:
+        if not kosul:
+            return False, "takip tutarsız: " + mesaj
     return True, "TAKIP_AYARLARI_GECERLI"
 
 

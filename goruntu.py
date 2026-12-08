@@ -49,79 +49,40 @@ _CANLI_PENCERE_HUD_SATIR_ARALIK_PX = 20
 
 
 # --------------------------------------------------------------------------
-# Ayar doğrulama
+# Kamera iç parametreleri ve ayar doğrulama
 # --------------------------------------------------------------------------
-def kanal_listesi_gecerli_mi(deger, kanal_adlari):
-    """uint8 aralığında tam sayılardan oluşan, kanal sayısı kadar uzunlukta liste."""
-    ust = int(np.iinfo(np.uint8).max)
-    if not (isinstance(deger, list) and len(deger) == len(kanal_adlari)):
-        return False
-    return all(tam_sayi_mi(e) and 0 <= e <= ust for e in deger)
+def kamera_parametreleri(kamera_ayar):
+    """Yatay FOV ve çözünürlükten odak uzaklıklarını (fx, fy) ve optik merkezi (cx, cy) türetir."""
+    genislik = kamera_ayar["genislik_px"]
+    yukseklik = kamera_ayar["yukseklik_px"]
+    tan_yari_yatay = math.tan(math.radians(kamera_ayar["fov_yatay_deg"]) / 2.0)
+    fx = genislik / (2.0 * tan_yari_yatay)
+    tan_yari_dikey = tan_yari_yatay * (yukseklik / genislik)
+    fy = yukseklik / (2.0 * tan_yari_dikey)
+    return {
+        "fx": fx,
+        "fy": fy,
+        "cx": genislik / 2.0,
+        "cy": yukseklik / 2.0,
+    }
 
 
 def goruntu_ayar_dogrula(kamera_ayar, goruntu_ayar):
-    kanal_adlari = ("h", "s", "v")
-    if not isinstance(kamera_ayar, dict) or not isinstance(goruntu_ayar, dict):
-        return False, "'kamera' ve 'goruntu' bölümleri sözlük olmalı"
-
-    # ---- kamera ----
-    if not (isinstance(kamera_ayar.get("topic"), str) and len(kamera_ayar["topic"]) > 0):
-        return False, "kamera.topic eksik/hatalı"
-    for ad in ("genislik_px", "yukseklik_px"):
-        if not (tam_sayi_mi(kamera_ayar.get(ad)) and kamera_ayar[ad] > 0):
-            return False, "kamera." + ad + " eksik/hatalı (pozitif tam sayı)"
-    for ad in ("fov_yatay_deg", "cx", "cy", "fx", "fy", "ilk_kare_timeout_sn",
-               "maks_kare_yasi_sn", "bekleme_poll_sn", "min_etkili_irtifa_m"):
-        if not (sayi_mi(kamera_ayar.get(ad)) and kamera_ayar[ad] > 0):
-            return False, "kamera." + ad + " eksik/hatalı (pozitif sayı)"
-    if kamera_ayar["fov_yatay_deg"] >= 180.0:
-        return False, "kamera.fov_yatay_deg 180 dereceden küçük olmalı"
-    if not (kamera_ayar["cx"] < kamera_ayar["genislik_px"] and kamera_ayar["cy"] < kamera_ayar["yukseklik_px"]):
-        return False, "kamera.cx/cy görüntü boyutlarının içinde olmalı"
-    for ad in ("platform_yuksekligi_m", "kamera_yaw_ofset_deg"):
-        if not sayi_mi(kamera_ayar.get(ad)):
-            return False, "kamera." + ad + " eksik/hatalı (sayı)"
-    if kamera_ayar["platform_yuksekligi_m"] < 0:
-        return False, "kamera.platform_yuksekligi_m negatif olamaz"
-    for ad in ("ileri_eksen_isareti", "sag_eksen_isareti"):
-        if not (sayi_mi(kamera_ayar.get(ad)) and kamera_ayar[ad] != 0):
-            return False, "kamera." + ad + " eksik/hatalı (sıfırdan farklı sayı)"
-    if not isinstance(kamera_ayar.get("roll_pitch_telafi_aktif"), bool):
-        return False, "kamera.roll_pitch_telafi_aktif eksik/hatalı (bool)"
-
-    # ---- goruntu ----
-    for on_ek in ("hsv_alt_", "hsv_ust_"):
-        for son_ek in ("1", "2"):
-            ad = on_ek + son_ek
-            if not kanal_listesi_gecerli_mi(goruntu_ayar.get(ad), kanal_adlari):
-                return False, "goruntu." + ad + " eksik/hatalı (kanal sayısı kadar uint8 tam sayı)"
-    for son_ek in ("1", "2"):
-        alt = goruntu_ayar["hsv_alt_" + son_ek]
-        ust = goruntu_ayar["hsv_ust_" + son_ek]
-        if not all(a <= u for a, u in zip(alt, ust)):
-            return False, "goruntu.hsv_alt_" + son_ek + " her kanalda hsv_ust_" + son_ek + " değerinden büyük olamaz"
-    for ad in ("morfoloji_cekirdek_px", "maks_reddedilen_sayisi"):
-        if not (tam_sayi_mi(goruntu_ayar.get(ad)) and goruntu_ayar[ad] > 0):
-            return False, "goruntu." + ad + " eksik/hatalı (pozitif tam sayı)"
-    for ad in ("morfoloji_acma_iterasyon", "morfoloji_kapama_iterasyon"):
-        if not (tam_sayi_mi(goruntu_ayar.get(ad)) and goruntu_ayar[ad] >= 0):
-            return False, "goruntu." + ad + " eksik/hatalı (negatif olmayan tam sayı)"
-    for ad in ("ret_rapor_min_alan_px", "min_alan_px", "maks_alan_px", "approx_epsilon_orani",
-               "min_solidity", "min_en_boy_orani", "maks_en_boy_orani", "min_extent",
-               "hedef_kenar_m", "dinamik_alan_alt_carpan", "dinamik_alan_ust_carpan"):
-        if not (sayi_mi(goruntu_ayar.get(ad)) and goruntu_ayar[ad] > 0):
-            return False, "goruntu." + ad + " eksik/hatalı (pozitif sayı)"
-    if not isinstance(goruntu_ayar.get("canli_pencere_aktif"), bool):
-        return False, "goruntu.canli_pencere_aktif eksik/hatalı (bool)"
+    if not (tam_sayi_mi(kamera_ayar.get("genislik_px")) and kamera_ayar["genislik_px"] > 0
+            and tam_sayi_mi(kamera_ayar.get("yukseklik_px")) and kamera_ayar["yukseklik_px"] > 0):
+        return False, "kamera çözünürlüğü pozitif tam sayı olmalı"
+    if not (sayi_mi(kamera_ayar.get("fov_yatay_deg")) and 0.0 < kamera_ayar["fov_yatay_deg"] < 180.0):
+        return False, "kamera.fov_yatay_deg (0, 180) aralığında olmalı"
+    if kamera_ayar["platform_yuksekligi_m"] < 0 or kamera_ayar["min_etkili_irtifa_m"] <= 0:
+        return False, "kamera irtifa parametreleri geçersiz"
     if goruntu_ayar["maks_alan_px"] <= goruntu_ayar["min_alan_px"]:
         return False, "goruntu.maks_alan_px, min_alan_px değerinden büyük olmalı"
     if goruntu_ayar["dinamik_alan_alt_carpan"] >= goruntu_ayar["dinamik_alan_ust_carpan"]:
-        return False, "goruntu.dinamik_alan_alt_carpan, dinamik_alan_ust_carpan değerinden küçük olmalı"
+        return False, "goruntu.dinamik_alan_alt_carpan < dinamik_alan_ust_carpan olmalı"
     if goruntu_ayar["maks_en_boy_orani"] < goruntu_ayar["min_en_boy_orani"]:
-        return False, "goruntu.maks_en_boy_orani, min_en_boy_orani değerinden küçük olamaz"
-    for ad in ("min_solidity", "min_extent"):
-        if goruntu_ayar[ad] > 1.0:
-            return False, "goruntu." + ad + " 1.0 değerini aşamaz"
+        return False, "goruntu.maks_en_boy_orani >= min_en_boy_orani olmalı"
+    if not (0.0 < goruntu_ayar["min_solidity"] <= 1.0 and 0.0 < goruntu_ayar["min_extent"] <= 1.0):
+        return False, "goruntu.min_solidity ve min_extent (0, 1] aralığında olmalı"
     return True, "GORUNTU_AYARLARI_GECERLI"
 
 
@@ -332,8 +293,9 @@ def hedef_tespit_et(kare_bgr, goruntu_ayar, irtifa_m, kamera_ayar):
     if etkili <= kamera_ayar["min_etkili_irtifa_m"]:
         return False, "ETKILI_IRTIFA_YETERSIZ(h=" + str(etkili) + " m)"
 
-    beklenen_alan = ((kamera_ayar["fx"] * goruntu_ayar["hedef_kenar_m"] / etkili)
-                     * (kamera_ayar["fy"] * goruntu_ayar["hedef_kenar_m"] / etkili))
+    ic = kamera_parametreleri(kamera_ayar)
+    beklenen_alan = ((ic["fx"] * goruntu_ayar["hedef_kenar_m"] / etkili)
+                     * (ic["fy"] * goruntu_ayar["hedef_kenar_m"] / etkili))
     dinamik_min_alan = max(goruntu_ayar["min_alan_px"], beklenen_alan * goruntu_ayar["dinamik_alan_alt_carpan"])
     dinamik_maks_alan = min(goruntu_ayar["maks_alan_px"], beklenen_alan * goruntu_ayar["dinamik_alan_ust_carpan"])
     if dinamik_min_alan > dinamik_maks_alan:
@@ -413,8 +375,9 @@ def pikselden_ned_hataya(u, v, irtifa_m, attitude, kamera_ayar):
     if etkili <= kamera_ayar["min_etkili_irtifa_m"]:
         return False, "ETKILI_IRTIFA_YETERSIZ(h=" + str(etkili) + " m)"
 
-    x_n = (u - kamera_ayar["cx"]) / kamera_ayar["fx"]
-    y_n = (v - kamera_ayar["cy"]) / kamera_ayar["fy"]
+    ic = kamera_parametreleri(kamera_ayar)
+    x_n = (u - ic["cx"]) / ic["fx"]
+    y_n = (v - ic["cy"]) / ic["fy"]
 
     if kamera_ayar["roll_pitch_telafi_aktif"]:
         roll = attitude["roll"]
@@ -501,7 +464,8 @@ def canli_pencere_goster(kare_bgr, tespit, kamera_ayar, goruntu_ayar, hud_satirl
     if not ok:
         return False, cizim
     try:
-        merkez = (int(kamera_ayar["cx"]), int(kamera_ayar["cy"]))
+        ic = kamera_parametreleri(kamera_ayar)
+        merkez = (int(ic["cx"]), int(ic["cy"]))
         cv2.drawMarker(cizim, merkez, _CANLI_PENCERE_MERKEZ_RENK_BGR,
                        cv2.MARKER_CROSS, _DEBUG_CAPRAZ_BOYUT_PX, _DEBUG_CIZGI_KALINLIK_PX)
         for sira, satir in enumerate(hud_satirlari):

@@ -23,54 +23,22 @@ def _bos_pid_ozet():
 
 
 def inis_ayar_dogrula(inis_ayar, takip_ayar, ucus_ayar):
-    pozitif = [
-        "durma_hiz_esigi_mps", "durma_konum_yaricap_m", "durma_onay_suresi_sn",
-        "durma_bozulma_mesafesi_m", "durma_bozulma_hiz_mps", "tahmini_takip_suresi_sn",
-        "arama_timeout_sn", "arama_yukselme_m", "arama_maks_irtifa_m", "arama_yukselme_hizi_mps",
-        "kayip_kp_yatay", "son_yaklasma_irtifasi_m", "inis_maks_drone_hizi_mps",
-        "inis_timeout_sn", "inis_maks_son_irtifa_m", "gorev_timeout_sn", "telemetri_kayip_timeout_sn",
-        "kayip_test_sure_sn", "takip_kacirma_tolerans_sn",
-    ]
-    negatif_olmayan = ["kayip_test_gecikme_sn"]
-    pozitif_tam = ["yeniden_yakalama_adim", "gorev_maks_adim", "ilerleme_log_aralik_adim"]
-
-    if not (isinstance(inis_ayar, dict) and isinstance(takip_ayar, dict) and isinstance(ucus_ayar, dict)):
-        return False, "'inis_gorevi', 'takip' ve 'ucus' bölümleri sözlük olmalı"
-    for ad in pozitif:
-        if not (ad in inis_ayar and b.sayi_mi(inis_ayar[ad]) and inis_ayar[ad] > 0):
-            return False, "inis_gorevi." + ad + " eksik/hatalı (pozitif sayı)"
-    for ad in negatif_olmayan:
-        if not (ad in inis_ayar and b.sayi_mi(inis_ayar[ad]) and inis_ayar[ad] >= 0):
-            return False, "inis_gorevi." + ad + " eksik/hatalı (negatif olmayan sayı)"
-    for ad in pozitif_tam:
-        if not (ad in inis_ayar and b.tam_sayi_mi(inis_ayar[ad]) and inis_ayar[ad] > 0):
-            return False, "inis_gorevi." + ad + " eksik/hatalı (pozitif tam sayı)"
-    if not (isinstance(inis_ayar.get("inis_modu"), str) and len(inis_ayar["inis_modu"]) > 0):
-        return False, "inis_gorevi.inis_modu eksik/hatalı (metin)"
-    if not isinstance(inis_ayar.get("kayip_test_aktif"), bool):
-        return False, "inis_gorevi.kayip_test_aktif eksik/hatalı (bool)"
-    for ad in ("takip_irtifasi_m", "irtifa_ust_bant_m", "merkez_tolerans_px"):
-        if not (ad in takip_ayar and b.sayi_mi(takip_ayar[ad]) and takip_ayar[ad] > 0):
-            return False, "takip." + ad + " eksik/hatalı"
-    if not (b.tam_sayi_mi(takip_ayar.get("merkez_sabit_kare")) and takip_ayar["merkez_sabit_kare"] > 0):
-        return False, "takip.merkez_sabit_kare eksik/hatalı (pozitif tam sayı)"
-    for ad in ("maks_yatay_hiz_mps", "maks_yukselme_hizi_mps", "maks_alcalma_hizi_mps"):
-        if not (ad in ucus_ayar and b.sayi_mi(ucus_ayar[ad]) and ucus_ayar[ad] > 0):
-            return False, "ucus." + ad + " eksik/hatalı"
-
     kontroller = [
+        (inis_ayar["takip_kacirma_tolerans_sn"] > 0, "takip_kacirma_tolerans_sn > 0 olmalı"),
+        (b.tam_sayi_mi(inis_ayar.get("yeniden_yakalama_adim")) and inis_ayar["yeniden_yakalama_adim"] > 0,
+         "yeniden_yakalama_adim pozitif tam sayı olmalı"),
         (inis_ayar["son_yaklasma_irtifasi_m"] + takip_ayar["irtifa_ust_bant_m"] < takip_ayar["takip_irtifasi_m"],
-         "son_yaklasma_irtifasi_m + takip.irtifa_ust_bant_m, takip.takip_irtifasi_m değerinden küçük olmalı"),
+         "son_yaklasma_irtifasi_m + takip.irtifa_ust_bant_m < takip.takip_irtifasi_m olmalı"),
         (inis_ayar["arama_maks_irtifa_m"] >= takip_ayar["takip_irtifasi_m"],
-         "arama_maks_irtifa_m, takip.takip_irtifasi_m değerinden küçük olamaz"),
-        (inis_ayar["tahmini_takip_suresi_sn"] < inis_ayar["arama_timeout_sn"],
-         "tahmini_takip_suresi_sn, arama_timeout_sn değerinden küçük olmalı"),
-        (inis_ayar["arama_yukselme_hizi_mps"] <= ucus_ayar["maks_yukselme_hizi_mps"],
-         "arama_yukselme_hizi_mps, ucus.maks_yukselme_hizi_mps değerini aşamaz"),
-        (inis_ayar["durma_hiz_esigi_mps"] < inis_ayar["durma_bozulma_hiz_mps"],
-         "durma_hiz_esigi_mps, durma_bozulma_hiz_mps değerinden küçük olmalı (histerezis)"),
-        (inis_ayar["durma_konum_yaricap_m"] < inis_ayar["durma_bozulma_mesafesi_m"],
-         "durma_konum_yaricap_m, durma_bozulma_mesafesi_m değerinden küçük olmalı (histerezis)"),
+         "arama_maks_irtifa_m >= takip.takip_irtifasi_m olmalı"),
+        (0.0 < inis_ayar["tahmini_takip_suresi_sn"] < inis_ayar["arama_timeout_sn"],
+         "0 < tahmini_takip_suresi_sn < arama_timeout_sn olmalı"),
+        (0.0 < inis_ayar["arama_yukselme_hizi_mps"] <= ucus_ayar["maks_yukselme_hizi_mps"],
+         "arama_yukselme_hizi_mps, maks_yukselme_hizi_mps değerini aşamaz"),
+        (0.0 < inis_ayar["durma_hiz_esigi_mps"] < inis_ayar["durma_bozulma_hiz_mps"],
+         "durma_hiz_esigi_mps < durma_bozulma_hiz_mps olmalı (histerezis)"),
+        (0.0 < inis_ayar["durma_konum_yaricap_m"] < inis_ayar["durma_bozulma_mesafesi_m"],
+         "durma_konum_yaricap_m < durma_bozulma_mesafesi_m olmalı (histerezis)"),
     ]
     for kosul, mesaj in kontroller:
         if not kosul:
@@ -79,35 +47,26 @@ def inis_ayar_dogrula(inis_ayar, takip_ayar, ucus_ayar):
 
 
 def tarama_noktalari_uret(tarama_ayar, kamera_ayar):
-    """Kamera FOV, tarama irtifası ve örtüşme oranından 40x40 m zikzak (lawnmower) noktaları üretir."""
-    if not (isinstance(tarama_ayar, dict) and isinstance(kamera_ayar, dict)):
-        return False, "'tarama' ve 'kamera' bölümleri sözlük olmalı"
-    for ad in ("irtifa_m", "alan_kuzey_m", "alan_dogu_m"):
-        if not (b.sayi_mi(tarama_ayar.get(ad)) and tarama_ayar[ad] > 0):
-            return False, "tarama." + ad + " eksik/hatalı (pozitif sayı)"
-    ortusme = tarama_ayar.get("ortusme_orani")
-    if not (b.sayi_mi(ortusme) and 0.0 <= ortusme < 1.0):
-        return False, "tarama.ortusme_orani 0 ile 1 arasında olmalı"
-    merkez = tarama_ayar.get("merkez_ned")
-    if not (isinstance(merkez, list) and len(merkez) == 2 and all(b.sayi_mi(e) for e in merkez)):
-        return False, "tarama.merkez_ned [n, e] biçiminde iki sayı olmalı"
-    for ad in ("fov_yatay_deg", "fy"):
-        if not (b.sayi_mi(kamera_ayar.get(ad)) and kamera_ayar[ad] > 0):
-            return False, "kamera." + ad + " eksik/hatalı (pozitif sayı)"
-    if kamera_ayar["fov_yatay_deg"] >= 180.0:
-        return False, "kamera.fov_yatay_deg 180 dereceden küçük olmalı"
-    if not (b.tam_sayi_mi(kamera_ayar.get("yukseklik_px")) and kamera_ayar["yukseklik_px"] > 0):
-        return False, "kamera.yukseklik_px eksik/hatalı (pozitif tam sayı)"
+    """Yatay FOV, çözünürlük oranı, tarama irtifası ve örtüşmeden zikzak (lawnmower) noktaları üretir."""
+    ortusme = tarama_ayar["ortusme_orani"]
+    if not (0.0 <= ortusme < 1.0):
+        return False, "tarama.ortusme_orani [0, 1) aralığında olmalı"
+    if not (0.0 < kamera_ayar["fov_yatay_deg"] < 180.0):
+        return False, "kamera.fov_yatay_deg (0, 180) aralığında olmalı"
+    genislik = kamera_ayar["genislik_px"]
+    yukseklik = kamera_ayar["yukseklik_px"]
+    if genislik <= 0 or yukseklik <= 0:
+        return False, "kamera çözünürlüğü pozitif olmalı"
 
     irtifa = tarama_ayar["irtifa_m"]
     yer_yatay_m = 2.0 * irtifa * math.tan(math.radians(kamera_ayar["fov_yatay_deg"]) / 2.0)
-    yer_dikey_m = irtifa * kamera_ayar["yukseklik_px"] / kamera_ayar["fy"]
+    yer_dikey_m = yer_yatay_m * (yukseklik / genislik)
     yer_genisligi_m = min(yer_yatay_m, yer_dikey_m)
     serit_araligi_m = yer_genisligi_m * (1.0 - ortusme)
 
     alan_kuzey = tarama_ayar["alan_kuzey_m"]
     alan_dogu = tarama_ayar["alan_dogu_m"]
-    merkez_n, merkez_e = merkez
+    merkez_n, merkez_e = tarama_ayar["merkez_ned"]
     if alan_kuzey <= yer_genisligi_m:
         serit_sayisi = 1
     else:
@@ -138,38 +97,21 @@ def tarama_noktalari_uret(tarama_ayar, kamera_ayar):
 
 
 def tarama_ayar_dogrula(tarama_ayar, takip_ayar, ucus_ayar):
-    if not (isinstance(tarama_ayar, dict) and isinstance(takip_ayar, dict) and isinstance(ucus_ayar, dict)):
-        return False, "'tarama', 'takip' ve 'ucus' bölümleri sözlük olmalı"
-    if not isinstance(tarama_ayar.get("aktif"), bool):
-        return False, "tarama.aktif eksik/hatalı (bool)"
-    for ad in ("irtifa_m", "hiz_mps", "kp_yatay", "kp_dikey", "varis_tolerans_m",
-               "alan_kuzey_m", "alan_dogu_m"):
-        if not (b.sayi_mi(tarama_ayar.get(ad)) and tarama_ayar[ad] > 0):
-            return False, "tarama." + ad + " eksik/hatalı (pozitif sayı)"
-    if not (b.sayi_mi(tarama_ayar.get("ortusme_orani")) and 0.0 <= tarama_ayar["ortusme_orani"] < 1.0):
-        return False, "tarama.ortusme_orani eksik/hatalı (0 ile 1 arasında sayı)"
-    merkez = tarama_ayar.get("merkez_ned")
-    if not (isinstance(merkez, list) and len(merkez) == 2 and all(b.sayi_mi(e) for e in merkez)):
-        return False, "tarama.merkez_ned [n, e] biçiminde iki sayı olmalı"
-    if not (b.tam_sayi_mi(tarama_ayar.get("tespit_onay_adim")) and tarama_ayar["tespit_onay_adim"] > 0):
-        return False, "tarama.tespit_onay_adim eksik/hatalı (pozitif tam sayı)"
-    noktalar = tarama_ayar.get("noktalar_ned")
-    if not (isinstance(noktalar, list) and len(noktalar) > 0):
-        return False, "tarama.noktalar_ned eksik/hatalı (boş olmayan liste)"
-    for sira, nokta in enumerate(noktalar):
-        if not (isinstance(nokta, list) and len(nokta) == 2 and all(b.sayi_mi(e) for e in nokta)):
-            return False, "tarama.noktalar_ned[" + str(sira) + "] [n, e] biçiminde iki sayı olmalı"
-    if not (b.tam_sayi_mi(tarama_ayar.get("tetik_wp_indeksi")) and 0 <= tarama_ayar["tetik_wp_indeksi"] <= len(noktalar)):
-        return False, "tarama.tetik_wp_indeksi 0 ile nokta sayısı arasında tam sayı olmalı"
-    for ad in ("takip_irtifasi_m", "irtifa_ust_bant_m"):
-        if not (ad in takip_ayar and b.sayi_mi(takip_ayar[ad]) and takip_ayar[ad] > 0):
-            return False, "takip." + ad + " eksik/hatalı"
-    if not (b.sayi_mi(ucus_ayar.get("maks_yatay_hiz_mps")) and ucus_ayar["maks_yatay_hiz_mps"] > 0):
-        return False, "ucus.maks_yatay_hiz_mps eksik/hatalı"
-    if tarama_ayar["hiz_mps"] > ucus_ayar["maks_yatay_hiz_mps"]:
-        return False, "tarama.hiz_mps, ucus.maks_yatay_hiz_mps değerini aşamaz"
-    if tarama_ayar["irtifa_m"] <= takip_ayar["takip_irtifasi_m"] + takip_ayar["irtifa_ust_bant_m"]:
-        return False, "tarama.irtifa_m, takip.takip_irtifasi_m + irtifa_ust_bant_m değerinden büyük olmalı"
+    kontroller = [
+        (0.0 <= tarama_ayar["ortusme_orani"] < 1.0, "ortusme_orani [0, 1) aralığında olmalı"),
+        (tarama_ayar["alan_kuzey_m"] > 0 and tarama_ayar["alan_dogu_m"] > 0, "tarama alanı pozitif olmalı"),
+        (0.0 < tarama_ayar["hiz_mps"] <= ucus_ayar["maks_yatay_hiz_mps"],
+         "tarama.hiz_mps, maks_yatay_hiz_mps değerini aşamaz"),
+        (tarama_ayar["irtifa_m"] > takip_ayar["takip_irtifasi_m"] + takip_ayar["irtifa_ust_bant_m"],
+         "tarama.irtifa_m > takip_irtifasi_m + irtifa_ust_bant_m olmalı"),
+        (b.tam_sayi_mi(tarama_ayar.get("tespit_onay_adim")) and tarama_ayar["tespit_onay_adim"] > 0,
+         "tespit_onay_adim pozitif tam sayı olmalı"),
+        (b.tam_sayi_mi(tarama_ayar.get("tetik_wp_indeksi")) and tarama_ayar["tetik_wp_indeksi"] >= 0,
+         "tetik_wp_indeksi negatif olmayan tam sayı olmalı"),
+    ]
+    for kosul, mesaj in kontroller:
+        if not kosul:
+            return False, "tarama tutarsız: " + mesaj
     return True, "TARAMA_AYARLARI_GECERLI"
 
 

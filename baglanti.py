@@ -25,50 +25,13 @@ def tam_sayi_mi(deger):
 
 
 def ayar_dogrula(mav_ayar, ucus_ayar):
-    mav_metin = ["komut_adresi", "telemetri_adresi"]
-    mav_pozitif = [
-        "heartbeat_timeout_sn", "ack_timeout_sn", "mod_dogrulama_timeout_sn", "arm_timeout_sn",
-        "ilk_telemetri_timeout_sn", "bekleme_poll_sn", "maks_veri_yasi_sn",
-    ]
-    mav_pozitif_tam = ["maks_kuyruk_temizleme_adimi", "maks_komut_kuyruk_temizleme_adimi"]
-    ucus_metin = ["kalkis_modu", "rtl_modu"]
-    ucus_pozitif = [
-        "irtifa_tolerans_m", "kalkis_timeout_sn", "maks_yatay_hiz_mps",
-        "maks_yukselme_hizi_mps", "maks_alcalma_hizi_mps", "hiz_komut_hz", "min_hiz_komut_hz",
-        "hiz_dogrulama_tolerans_mps", "rtl_timeout_sn",
-    ]
-    ucus_pozitif_tam = ["hiz_komut_maks_adim", "rtl_deneme_sayisi"]
-
-    if not isinstance(mav_ayar, dict) or not isinstance(ucus_ayar, dict):
-        return False, "'mavlink' ve 'ucus' bölümleri JSON nesnesi olmalı"
-    for ad in mav_metin:
-        if not (ad in mav_ayar and isinstance(mav_ayar[ad], str) and len(mav_ayar[ad]) > 0):
-            return False, "mavlink." + ad + " eksik/hatalı (metin bekleniyor)"
-    for ad in mav_pozitif:
-        if not (ad in mav_ayar and sayi_mi(mav_ayar[ad]) and mav_ayar[ad] > 0):
-            return False, "mavlink." + ad + " eksik/hatalı (pozitif sayı bekleniyor)"
-    for ad in mav_pozitif_tam:
-        if not (ad in mav_ayar and tam_sayi_mi(mav_ayar[ad]) and mav_ayar[ad] > 0):
-            return False, "mavlink." + ad + " eksik/hatalı (pozitif tam sayı bekleniyor)"
-    araliklar = mav_ayar.get("mesaj_araliklari_us")
-    if not isinstance(araliklar, dict):
-        return False, "mavlink.mesaj_araliklari_us eksik/hatalı (sözlük bekleniyor)"
-    for ad in ("LOCAL_POSITION_NED", "ATTITUDE"):
-        if not (ad in araliklar and sayi_mi(araliklar[ad]) and araliklar[ad] > 0):
-            return False, "mavlink.mesaj_araliklari_us." + ad + " eksik/hatalı"
-    for ad in ucus_metin:
-        if not (ad in ucus_ayar and isinstance(ucus_ayar[ad], str) and len(ucus_ayar[ad]) > 0):
-            return False, "ucus." + ad + " eksik/hatalı (metin bekleniyor)"
-    for ad in ucus_pozitif:
-        if not (ad in ucus_ayar and sayi_mi(ucus_ayar[ad]) and ucus_ayar[ad] > 0):
-            return False, "ucus." + ad + " eksik/hatalı (pozitif sayı bekleniyor)"
-    for ad in ucus_pozitif_tam:
-        if not (ad in ucus_ayar and tam_sayi_mi(ucus_ayar[ad]) and ucus_ayar[ad] > 0):
-            return False, "ucus." + ad + " eksik/hatalı (pozitif tam sayı bekleniyor)"
-    if not isinstance(ucus_ayar.get("hiz_dogrulama_aktif"), bool):
-        return False, "ucus.hiz_dogrulama_aktif eksik/hatalı (bool bekleniyor)"
-    if ucus_ayar["hiz_komut_hz"] < ucus_ayar["min_hiz_komut_hz"]:
-        return False, "ucus.hiz_komut_hz, min_hiz_komut_hz değerinden küçük olamaz"
+    if not (mav_ayar.get("komut_adresi") and mav_ayar.get("telemetri_adresi")):
+        return False, "mavlink komut/telemetri adresi boş olamaz"
+    if ucus_ayar["min_hiz_komut_hz"] <= 0 or ucus_ayar["hiz_komut_hz"] < ucus_ayar["min_hiz_komut_hz"]:
+        return False, "ucus.hiz_komut_hz >= min_hiz_komut_hz > 0 olmalı"
+    for ad in ("maks_yatay_hiz_mps", "maks_yukselme_hizi_mps", "maks_alcalma_hizi_mps"):
+        if not (sayi_mi(ucus_ayar.get(ad)) and ucus_ayar[ad] > 0):
+            return False, "ucus." + ad + " pozitif sayı olmalı"
     return True, "AYARLAR_GECERLI"
 
 
