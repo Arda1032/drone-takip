@@ -1,8 +1,11 @@
 # -*- coding: utf-8 -*-
 """
-analiz.py - hedef_gercek.csv (Gazebo ENU yer gerçeği) ile gorev_kaydi.csv (ArduPilot NED) çevrimdışı analizi.
+analiz.py - hedef_gercek.csv (Gazebo ENU yer gerçeği) ile gorev_kaydi.csv (ArduPilot NED/BODY)
+çevrimdışı analizi, eksen bazlı P/I/D metrikleri ve çoklu uçuş karşılaştırma tablosu.
 Koordinat sözleşmesi: Gazebo ENU x = NED e (Doğu), ENU y = NED n (Kuzey).
-Kullanım: python3 analiz.py [--hedef hedef_gercek.csv] [--gorev gorev_kaydi.csv]
+Kullanım:
+  Tek uçuş       : python3 analiz.py [--hedef hedef_gercek.csv] [--gorev gorev_kaydi.csv]
+  Karşılaştırma  : python3 analiz.py klasor_p klasor_pid [...]
 """
 
 import argparse
@@ -35,23 +38,33 @@ _HEDEF_KOLONLARI = {
     "zaman": "timestamp_epoch", "faz": "faz", "yaw": "yaw_rad",
     "enu_n": "y", "enu_e": "x", "enu_vn": "vy", "enu_ve": "vx", "hiz": "hiz_mps",
 }
-_GOREV_KOLONLARI = {
+_GOREV_ZORUNLU_KOLONLAR = {
     "zaman": "timestamp_epoch", "elapsed": "elapsed_sn", "adim": "adim", "durum": "durum",
     "irtifa": "irtifa_m", "drone_n": "drone_n", "drone_e": "drone_e",
     "drone_vn": "drone_vn", "drone_ve": "drone_ve", "drone_vd": "drone_vd",
     "tespit_var": "tespit_var", "kam_n": "kamera_hata_n", "kam_e": "kamera_hata_e",
     "kam_yatay": "kamera_yatay_hata_m", "kest_n": "kestirim_n", "kest_e": "kestirim_e",
     "kest_vn": "kestirim_vn", "kest_ve": "kestirim_ve", "kest_hiz": "kestirim_hiz_mps",
-    "komut_vn": "komut_vn", "komut_ve": "komut_ve", "komut_vd": "komut_vd",
-    "ucgen": "ucgen_ret_sayisi", "olay": "olay",
+    "komut_vd": "komut_vd", "ucgen": "ucgen_ret_sayisi", "olay": "olay",
 }
+_GOREV_OPSIYONEL_KOLONLAR = {
+    "hata_x_px": "hata_x_px", "hata_y_px": "hata_y_px", "piksel_hatasi_px": "piksel_hatasi_px",
+    "merkez_sayaci": "merkez_sayaci",
+    "pid_x_p": "pid_x_p", "pid_x_i": "pid_x_i", "pid_x_d": "pid_x_d",
+    "pid_y_p": "pid_y_p", "pid_y_i": "pid_y_i", "pid_y_d": "pid_y_d",
+    "ff_ileri": "ff_ileri", "ff_sag": "ff_sag",
+    "komut_ileri": "komut_ileri", "komut_sag": "komut_sag",
+    "komut_vn": "komut_vn", "komut_ve": "komut_ve",
+}
+_GOREV_KOLONLARI = dict(_GOREV_ZORUNLU_KOLONLAR, **_GOREV_OPSIYONEL_KOLONLAR)
 
 _GRAFIK_DPI = 130
 _YORUNGE_FIGSIZE = (7.5, 7.5)
 _HATA_FIGSIZE = (10.0, 8.0)
 _HIZ_FIGSIZE = (10.0, 8.0)
+_PID_FIGSIZE = (10.5, 9.5)
 _CIZGI_KALINLIK = 1.8
-_INCE_CIZGI_KALINLIK = 1.0
+_INCE_CIZGI_KALINLIK = 1.1
 _NOKTA_BOYUTU = 70.0
 _YAZI_BOYUTU = 9.0
 _GRID_ALFA = 0.35
@@ -69,6 +82,10 @@ _RENK_INIS = "black"
 _RENK_BASLANGIC = "tab:green"
 _RENK_VN = "tab:blue"
 _RENK_VE = "tab:orange"
+_RENK_P = "tab:blue"
+_RENK_I = "tab:green"
+_RENK_D = "tab:red"
+_RENK_FF = "tab:purple"
 
 
 # --------------------------------------------------------------------------
@@ -80,10 +97,9 @@ def sayi_mi(deger):
 
 def anahtar_listeleri():
     hedef = ["zaman", "faz", "yaw", "enu_n", "enu_e", "enu_vn", "enu_ve", "hiz"]
-    gorev = ["zaman", "elapsed", "adim", "durum", "irtifa", "drone_n", "drone_e", "drone_vn", "drone_ve",
-             "drone_vd", "tespit_var", "kam_n", "kam_e", "kam_yatay", "kest_n", "kest_e", "kest_vn", "kest_ve",
-             "kest_hiz", "komut_vn", "komut_ve", "komut_vd", "ucgen", "olay"]
-    return True, {"hedef": hedef, "gorev": gorev}
+    gorev_zorunlu = list(_GOREV_ZORUNLU_KOLONLAR.keys())
+    gorev_opsiyonel = list(_GOREV_OPSIYONEL_KOLONLAR.keys())
+    return True, {"hedef": hedef, "gorev_zorunlu": gorev_zorunlu, "gorev_opsiyonel": gorev_opsiyonel}
 
 
 # --------------------------------------------------------------------------
@@ -92,19 +108,27 @@ def anahtar_listeleri():
 def analiz_ayar_dogrula(analiz_ayar, goruntu_ayar, takip_ayar, ucus_ayar):
     if not all(isinstance(x, dict) for x in (analiz_ayar, goruntu_ayar, takip_ayar, ucus_ayar)):
         return False, "'analiz', 'goruntu', 'takip' ve 'ucus' bölümleri sözlük olmalı"
-    for ad in ("ozet_json_dosyasi", "grafik_yorunge_dosyasi", "grafik_hata_dosyasi", "grafik_hiz_dosyasi"):
+    cikti_adlari = (
+        "ozet_json_dosyasi", "grafik_yorunge_dosyasi",
+        "grafik_hata_dosyasi", "grafik_hiz_dosyasi", "grafik_pid_dosyasi",
+    )
+    for ad in cikti_adlari:
         if not (isinstance(analiz_ayar.get(ad), str) and len(analiz_ayar[ad]) > 0):
             return False, "analiz." + ad + " eksik/hatalı (metin)"
-    dosyalar = [analiz_ayar[ad] for ad in ("ozet_json_dosyasi", "grafik_yorunge_dosyasi",
-                                           "grafik_hata_dosyasi", "grafik_hiz_dosyasi")]
+    dosyalar = [analiz_ayar[ad] for ad in cikti_adlari]
     if len(set(dosyalar)) != len(dosyalar):
         return False, "analiz çıktı dosya adları birbirinden farklı olmalı"
     for ad in ("son_durdu_uzatma_sn", "maks_esleme_bosluk_sn", "maks_inis_hatasi_m"):
         if not (sayi_mi(analiz_ayar.get(ad)) and analiz_ayar[ad] > 0):
             return False, "analiz." + ad + " eksik/hatalı (pozitif sayı)"
-    for bolum, ad in ((goruntu_ayar, "hedef_kenar_m"), (takip_ayar, "takip_irtifasi_m"),
-                      (takip_ayar, "irtifa_bant_m"), (takip_ayar, "takip_yatay_tolerans_m"),
-                      (ucus_ayar, "min_hiz_komut_hz")):
+    for bolum, ad in (
+        (goruntu_ayar, "hedef_kenar_m"),
+        (takip_ayar, "takip_irtifasi_m"),
+        (takip_ayar, "irtifa_ust_bant_m"),
+        (takip_ayar, "irtifa_alt_bant_m"),
+        (takip_ayar, "merkez_tolerans_px"),
+        (ucus_ayar, "min_hiz_komut_hz"),
+    ):
         if not (sayi_mi(bolum.get(ad)) and bolum[ad] > 0):
             return False, ad + " eksik/hatalı (pozitif sayı bekleniyor)"
     return True, "ANALIZ_AYARLARI_GECERLI"
@@ -113,7 +137,7 @@ def analiz_ayar_dogrula(analiz_ayar, goruntu_ayar, takip_ayar, ucus_ayar):
 # --------------------------------------------------------------------------
 # CSV okuma
 # --------------------------------------------------------------------------
-def csv_oku(yol, zorunlu_kolonlar, sayisal_kolonlar, bos_izinli_kolonlar, zaman_kolonu):
+def csv_oku(yol, zorunlu_kolonlar, sayisal_kolonlar, bos_izinli_kolonlar, zaman_kolonu, opsiyonel_kolonlar=()):
     if not os.path.isfile(yol):
         return False, "CSV bulunamadı: " + yol
     if os.path.getsize(yol) <= 0:
@@ -128,12 +152,19 @@ def csv_oku(yol, zorunlu_kolonlar, sayisal_kolonlar, bos_izinli_kolonlar, zaman_
             eksik = [k for k in zorunlu_kolonlar if k not in kolonlar]
             if eksik:
                 return False, "CSV'de eksik kolon(lar) (" + yol + "): " + ", ".join(eksik)
+            mevcut_opsiyonel = [k for k in opsiyonel_kolonlar if k in kolonlar]
+            eksik_opsiyonel = [k for k in opsiyonel_kolonlar if k not in kolonlar]
+            tum_sayisal = list(sayisal_kolonlar) + mevcut_opsiyonel
+            tum_bos_izinli = set(bos_izinli_kolonlar) | set(mevcut_opsiyonel)
+
             for sira, ham in enumerate(okuyucu):
                 satir = dict(ham)
-                for kolon in sayisal_kolonlar:
+                for kolon in eksik_opsiyonel:
+                    satir[kolon] = None
+                for kolon in tum_sayisal:
                     deger = ham.get(kolon)
                     if deger is None or deger.strip() == "":
-                        if kolon in bos_izinli_kolonlar:
+                        if kolon in tum_bos_izinli:
                             satir[kolon] = None
                             continue
                         return False, "CSV'de boş zorunlu değer (" + yol + ", satır " + str(sira) + ", " + kolon + ")"
@@ -226,8 +257,15 @@ def zaman_esle_ve_hesapla(hedef_satirlari, gorev_satirlari, analiz_ayar):
             "t": satir[gk["zaman"]], "elapsed": satir[gk["elapsed"]], "durum": satir[gk["durum"]],
             "irtifa": satir[gk["irtifa"]], "drone_n": satir[gk["drone_n"]], "drone_e": satir[gk["drone_e"]],
             "drone_vn": satir[gk["drone_vn"]], "drone_ve": satir[gk["drone_ve"]],
-            "komut_vn": satir[gk["komut_vn"]], "komut_ve": satir[gk["komut_ve"]],
+            "komut_ileri": satir.get(gk["komut_ileri"]), "komut_sag": satir.get(gk["komut_sag"]),
+            "komut_vn": satir.get(gk["komut_vn"]), "komut_ve": satir.get(gk["komut_ve"]),
             "tespit_var": (satir[gk["tespit_var"]] is not None and satir[gk["tespit_var"]] > 0),
+            "hata_x_px": satir.get(gk["hata_x_px"]), "hata_y_px": satir.get(gk["hata_y_px"]),
+            "piksel_hatasi_px": satir.get(gk["piksel_hatasi_px"]),
+            "merkez_sayaci": satir.get(gk["merkez_sayaci"]),
+            "pid_x_p": satir.get(gk["pid_x_p"]), "pid_x_i": satir.get(gk["pid_x_i"]), "pid_x_d": satir.get(gk["pid_x_d"]),
+            "pid_y_p": satir.get(gk["pid_y_p"]), "pid_y_i": satir.get(gk["pid_y_i"]), "pid_y_d": satir.get(gk["pid_y_d"]),
+            "ff_ileri": satir.get(gk["ff_ileri"]), "ff_sag": satir.get(gk["ff_sag"]),
             "kam_n": satir[gk["kam_n"]], "kam_e": satir[gk["kam_e"]], "kam_yatay": satir[gk["kam_yatay"]],
             "kest_hiz": satir[gk["kest_hiz"]], "ucgen": satir[gk["ucgen"]],
             "eslesti": False, "hedef_n": None, "hedef_e": None, "hedef_vn": None, "hedef_ve": None,
@@ -267,9 +305,44 @@ def zaman_esle_ve_hesapla(hedef_satirlari, gorev_satirlari, analiz_ayar):
 def istatistik(degerler):
     if len(degerler) == 0:
         return False, "VERI_YOK"
-    return True, {"ortalama": sum(degerler) / len(degerler),
-                  "rms": math.sqrt(sum(x * x for x in degerler) / len(degerler)),
-                  "maks": max(degerler), "adet": len(degerler)}
+    return True, {
+        "ortalama": sum(degerler) / len(degerler),
+        "rms": math.sqrt(sum(x * x for x in degerler) / len(degerler)),
+        "maks": max(degerler),
+        "adet": len(degerler),
+    }
+
+
+def pid_bilesen_istatistigi(kayitlar, anahtar):
+    degerler = [k[anahtar] for k in kayitlar if k[anahtar] is not None]
+    if len(degerler) == 0:
+        return None
+    mutlak = [abs(x) for x in degerler]
+    return {
+        "ort_mutlak": sum(mutlak) / len(mutlak),
+        "rms": math.sqrt(sum(x * x for x in degerler) / len(degerler)),
+        "maks_mutlak": max(mutlak),
+        "ortalama": sum(degerler) / len(degerler),
+        "adet": len(degerler),
+    }
+
+
+def pid_ozeti_hesapla(kayitlar):
+    takip_satirlari = [k for k in kayitlar if k["durum"] in (_TAKIP_DURUM_ADI, "SON_ORTALAMA") and k["tespit_var"]]
+    if len(takip_satirlari) == 0:
+        takip_satirlari = [k for k in kayitlar if k["tespit_var"]]
+    x_p = pid_bilesen_istatistigi(takip_satirlari, "pid_x_p")
+    x_i = pid_bilesen_istatistigi(takip_satirlari, "pid_x_i")
+    x_d = pid_bilesen_istatistigi(takip_satirlari, "pid_x_d")
+    y_p = pid_bilesen_istatistigi(takip_satirlari, "pid_y_p")
+    y_i = pid_bilesen_istatistigi(takip_satirlari, "pid_y_i")
+    y_d = pid_bilesen_istatistigi(takip_satirlari, "pid_y_d")
+    if all(v is None for v in (x_p, x_i, x_d, y_p, y_i, y_d)):
+        return None
+    return {
+        "x": {"p": x_p, "i": x_i, "d": x_d},
+        "y": {"p": y_p, "i": y_i, "d": y_d},
+    }
 
 
 def inis_dogrula(es, analiz_ayar, goruntu_ayar, gk):
@@ -328,22 +401,25 @@ def metrikleri_hesapla(es, analiz_ayar, goruntu_ayar, takip_ayar, ucus_ayar, ini
         if onceki["durum"] != sonraki["durum"]:
             gecisler.append({"elapsed_sn": sonraki["elapsed"], "kimden": onceki["durum"], "kime": sonraki["durum"]})
 
-    esik_irtifa = takip_ayar["takip_irtifasi_m"] + takip_ayar["irtifa_bant_m"]
-    alcak = [k for k in kayitlar if k["irtifa"] is not None and k["irtifa"] <= esik_irtifa
+    ust_irtifa = takip_ayar["takip_irtifasi_m"] + takip_ayar["irtifa_ust_bant_m"]
+    alt_irtifa = takip_ayar["takip_irtifasi_m"] - takip_ayar["irtifa_alt_bant_m"]
+
+    alcak = [k for k in kayitlar if k["irtifa"] is not None and k["irtifa"] <= ust_irtifa
              and k["durum"] == _TAKIP_DURUM_ADI]
     alcak_eslesen = [k for k in alcak if k["eslesti"]]
     ok_g, gercek_ist = istatistik([k["gercek_yatay"] for k in alcak_eslesen])
     ok_k, kamera_ist = istatistik([k["kam_yatay"] for k in alcak if k["tespit_var"] and k["kam_yatay"] is not None])
+    ok_px, piksel_ist = istatistik([k["piksel_hatasi_px"] for k in alcak if k["tespit_var"] and k["piksel_hatasi_px"] is not None])
     ok_h, hiz_ist = istatistik([k["kest_hiz_hata"] for k in alcak_eslesen if k["kest_hiz_hata"] is not None])
     alcak_metrik = {
         "adim_sayisi": len(alcak), "eslesen_adim_sayisi": len(alcak_eslesen),
         "gercek_yatay_hata_m": gercek_ist if ok_g else None,
         "kamera_yatay_hata_m": kamera_ist if ok_k else None,
+        "piksel_hatasi_px": piksel_ist if ok_px else None,
         "kestirici_hiz_hatasi_ortalama_mps": hiz_ist["ortalama"] if ok_h else None,
     }
+
     durma_esigi = inis_ayar["durma_hiz_esigi_mps"] if isinstance(inis_ayar, dict) else 0.1
-    alt_irtifa = takip_ayar["takip_irtifasi_m"] - takip_ayar["irtifa_bant_m"]
-    ust_irtifa = takip_ayar["takip_irtifasi_m"] + takip_ayar["irtifa_bant_m"]
     hareketli_3m = [
         k for k in kayitlar
         if k["durum"] == _TAKIP_DURUM_ADI
@@ -351,12 +427,17 @@ def metrikleri_hesapla(es, analiz_ayar, goruntu_ayar, takip_ayar, ucus_ayar, ini
         and k["eslesti"] and k["hedef_hiz"] is not None and k["hedef_hiz"] > durma_esigi
     ]
     ok_hm, hareketli_3m_ist = istatistik([k["gercek_yatay"] for k in hareketli_3m])
+    ok_hm_px, hareketli_3m_px = istatistik(
+        [k["piksel_hatasi_px"] for k in hareketli_3m if k["tespit_var"] and k["piksel_hatasi_px"] is not None]
+    )
+
     kayip_sayisi = 1 if (len(kayitlar) > 0 and kayitlar[0]["durum"] == _KAYIP_DURUM_ADI) else 0
     kayip_sayisi += sum(1 for g in gecisler if g["kime"] == _KAYIP_DURUM_ADI)
     toplam_kayip_suresi = durum_sureleri.get(_KAYIP_DURUM_ADI, 0.0)
     kam_farklar = [k["kam_fark"] for k in kayitlar if k["kam_fark"] is not None]
     ok_f, fark_ist = istatistik(kam_farklar)
 
+    pid_ozet = pid_ozeti_hesapla(kayitlar)
     ok_i, inis = inis_dogrula(es, analiz_ayar, goruntu_ayar, gk)
     return True, {
         "toplam_sure_sn": toplam_sure, "adim_sayisi": len(zamanlar), "ortalama_hz": ortalama_hz,
@@ -370,7 +451,9 @@ def metrikleri_hesapla(es, analiz_ayar, goruntu_ayar, takip_ayar, ucus_ayar, ini
         "hareketli_3m_takip": {
             "adim_sayisi": len(hareketli_3m),
             "gercek_yatay_hata_m": hareketli_3m_ist if ok_hm else None,
+            "piksel_hatasi_px": hareketli_3m_px if ok_hm_px else None,
         },
+        "pid_bilesenleri": pid_ozet,
         "kayip_sayisi": kayip_sayisi,
         "toplam_kayip_suresi_sn": toplam_kayip_suresi,
         "kamera_vs_gercek_fark_m": fark_ist if ok_f else None,
@@ -434,6 +517,12 @@ def grafik_hata_irtifa(es, met, analiz_ayar, takip_ayar):
     x = dizi(kayitlar, "elapsed")
     fig, (ust, alt) = plt.subplots(2, 1, sharex=True, figsize=_HATA_FIGSIZE)
     ust.plot(x, dizi(kayitlar, "irtifa"), color=_RENK_DRONE, linewidth=_CIZGI_KALINLIK, label="İrtifa h(t)")
+    ust.axhline(takip_ayar["takip_irtifasi_m"] + takip_ayar["irtifa_ust_bant_m"],
+                color=_RENK_KESTIRIM, linestyle=_ESIK_STIL, linewidth=_INCE_CIZGI_KALINLIK,
+                label="Takip üst bandı")
+    ust.axhline(takip_ayar["takip_irtifasi_m"] - takip_ayar["irtifa_alt_bant_m"],
+                color=_RENK_KAMERA, linestyle=_ESIK_STIL, linewidth=_INCE_CIZGI_KALINLIK,
+                label="Takip alt bandı")
     for gecis in met["durum_gecisleri"]:
         for eksen in (ust, alt):
             eksen.axvline(gecis["elapsed_sn"], color=_RENK_ESIK, linestyle=_DIKEY_STIL, alpha=_DIKEY_CIZGI_ALFA)
@@ -447,8 +536,6 @@ def grafik_hata_irtifa(es, met, analiz_ayar, takip_ayar):
              label="Yer-gerçeği yatay hata")
     alt.plot(x, dizi(kayitlar, "kam_yatay"), color=_RENK_KAMERA, linewidth=_INCE_CIZGI_KALINLIK,
              label="Kamera yatay hata")
-    alt.axhline(takip_ayar["takip_yatay_tolerans_m"], color=_RENK_KESTIRIM, linestyle=_ESIK_STIL,
-                label="Takip toleransı")
     alt.axhline(analiz_ayar["maks_inis_hatasi_m"], color=_RENK_INIS, linestyle=_ESIK_STIL,
                 label="Maks. iniş hatası")
     alt.set_xlabel("Görev süresi (sn)", fontsize=_YAZI_BOYUTU)
@@ -470,17 +557,68 @@ def grafik_hiz_kestirim(es, analiz_ayar):
     ust.set_title("Platform hızı ve kestirim", fontsize=_YAZI_BOYUTU)
     ust.grid(True, alpha=_GRID_ALFA)
     ust.legend(fontsize=_YAZI_BOYUTU)
-    alt.plot(x, dizi(kayitlar, "drone_vn"), color=_RENK_VN, linewidth=_CIZGI_KALINLIK, label="Drone vn")
-    alt.plot(x, dizi(kayitlar, "drone_ve"), color=_RENK_VE, linewidth=_CIZGI_KALINLIK, label="Drone ve")
-    alt.plot(x, dizi(kayitlar, "komut_vn"), color=_RENK_VN, linewidth=_INCE_CIZGI_KALINLIK,
-             linestyle=_KOMUT_STIL, label="Komut vn")
-    alt.plot(x, dizi(kayitlar, "komut_ve"), color=_RENK_VE, linewidth=_INCE_CIZGI_KALINLIK,
-             linestyle=_KOMUT_STIL, label="Komut ve")
+
+    body_var = any(k["komut_ileri"] is not None for k in kayitlar)
+    alt.plot(x, dizi(kayitlar, "drone_vn"), color=_RENK_VN, linewidth=_CIZGI_KALINLIK, label="Drone vn (NED)")
+    alt.plot(x, dizi(kayitlar, "drone_ve"), color=_RENK_VE, linewidth=_CIZGI_KALINLIK, label="Drone ve (NED)")
+    if body_var:
+        alt.plot(x, dizi(kayitlar, "komut_ileri"), color=_RENK_VN, linewidth=_INCE_CIZGI_KALINLIK,
+                 linestyle=_KOMUT_STIL, label="Komut ileri (BODY)")
+        alt.plot(x, dizi(kayitlar, "komut_sag"), color=_RENK_VE, linewidth=_INCE_CIZGI_KALINLIK,
+                 linestyle=_KOMUT_STIL, label="Komut sağ (BODY)")
+    else:
+        alt.plot(x, dizi(kayitlar, "komut_vn"), color=_RENK_VN, linewidth=_INCE_CIZGI_KALINLIK,
+                 linestyle=_KOMUT_STIL, label="Komut vn")
+        alt.plot(x, dizi(kayitlar, "komut_ve"), color=_RENK_VE, linewidth=_INCE_CIZGI_KALINLIK,
+                 linestyle=_KOMUT_STIL, label="Komut ve")
     alt.set_xlabel("Görev süresi (sn)", fontsize=_YAZI_BOYUTU)
     alt.set_ylabel("Hız (m/s)", fontsize=_YAZI_BOYUTU)
     alt.grid(True, alpha=_GRID_ALFA)
     alt.legend(fontsize=_YAZI_BOYUTU)
     return grafik_kaydet(fig, analiz_ayar["grafik_hiz_dosyasi"])
+
+
+def grafik_pid_bilesenleri(es, met, analiz_ayar, takip_ayar):
+    kayitlar = es["kayitlar"]
+    if met["pid_bilesenleri"] is None:
+        return True, "PID_KOLONLARI_YOK_ATLANDI"
+    x = dizi(kayitlar, "elapsed")
+    fig, (ust, orta, alt) = plt.subplots(3, 1, sharex=True, figsize=_PID_FIGSIZE)
+
+    ust.plot(x, dizi(kayitlar, "hata_x_px"), color=_RENK_VN, linewidth=_INCE_CIZGI_KALINLIK, label="hata_x (px)")
+    ust.plot(x, dizi(kayitlar, "hata_y_px"), color=_RENK_VE, linewidth=_INCE_CIZGI_KALINLIK, label="hata_y (px)")
+    ust.plot(x, dizi(kayitlar, "piksel_hatasi_px"), color=_RENK_INIS, linewidth=_CIZGI_KALINLIK, label="Toplam piksel hatası")
+    ust.axhline(takip_ayar["merkez_tolerans_px"], color=_RENK_KESTIRIM, linestyle=_ESIK_STIL,
+                label="Merkez toleransı (" + str(int(takip_ayar["merkez_tolerans_px"])) + " px)")
+    ust.set_ylabel("Hata (px)", fontsize=_YAZI_BOYUTU)
+    ust.set_title("Piksel hatası ve eksen bazlı PID bileşenleri", fontsize=_YAZI_BOYUTU)
+    ust.grid(True, alpha=_GRID_ALFA)
+    ust.legend(fontsize=_YAZI_BOYUTU, ncol=2)
+
+    orta.plot(x, dizi(kayitlar, "pid_x_p"), color=_RENK_P, linewidth=_CIZGI_KALINLIK, label="PID_X P")
+    orta.plot(x, dizi(kayitlar, "pid_x_i"), color=_RENK_I, linewidth=_CIZGI_KALINLIK, label="PID_X I")
+    orta.plot(x, dizi(kayitlar, "pid_x_d"), color=_RENK_D, linewidth=_INCE_CIZGI_KALINLIK, label="PID_X D")
+    orta.plot(x, dizi(kayitlar, "ff_sag"), color=_RENK_FF, linewidth=_INCE_CIZGI_KALINLIK,
+              linestyle=_KOMUT_STIL, label="FF sağ")
+    orta.set_ylabel("X çıkış (m/s)", fontsize=_YAZI_BOYUTU)
+    orta.grid(True, alpha=_GRID_ALFA)
+    orta.legend(fontsize=_YAZI_BOYUTU, ncol=4)
+
+    alt.plot(x, dizi(kayitlar, "pid_y_p"), color=_RENK_P, linewidth=_CIZGI_KALINLIK, label="PID_Y P")
+    alt.plot(x, dizi(kayitlar, "pid_y_i"), color=_RENK_I, linewidth=_CIZGI_KALINLIK, label="PID_Y I")
+    alt.plot(x, dizi(kayitlar, "pid_y_d"), color=_RENK_D, linewidth=_INCE_CIZGI_KALINLIK, label="PID_Y D")
+    alt.plot(x, dizi(kayitlar, "ff_ileri"), color=_RENK_FF, linewidth=_INCE_CIZGI_KALINLIK,
+             linestyle=_KOMUT_STIL, label="FF ileri")
+    alt.set_xlabel("Görev süresi (sn)", fontsize=_YAZI_BOYUTU)
+    alt.set_ylabel("Y çıkış (m/s)", fontsize=_YAZI_BOYUTU)
+    alt.grid(True, alpha=_GRID_ALFA)
+    alt.legend(fontsize=_YAZI_BOYUTU, ncol=4)
+
+    for gecis in met["durum_gecisleri"]:
+        for eksen in (ust, orta, alt):
+            eksen.axvline(gecis["elapsed_sn"], color=_RENK_ESIK, linestyle=_DIKEY_STIL, alpha=_DIKEY_CIZGI_ALFA)
+
+    return grafik_kaydet(fig, analiz_ayar["grafik_pid_dosyasi"])
 
 
 # --------------------------------------------------------------------------
@@ -513,6 +651,14 @@ def ozet_json_yaz(yol, ozet):
     return True, yol
 
 
+def _pid_satir_metni(eksen_verisi):
+    def f(bilesen):
+        if bilesen is None:
+            return "-"
+        return f"{bilesen['ort_mutlak']:.{_ONDALIK}f} (maks {bilesen['maks_mutlak']:.{_ONDALIK}f})"
+    return "P=" + f(eksen_verisi["p"]) + " | I=" + f(eksen_verisi["i"]) + " | D=" + f(eksen_verisi["d"])
+
+
 def rapor_yazdir(met, kriterler, basarili, analiz_ayar):
     def y(deger):
         return "-" if deger is None else str(round(deger, _ONDALIK))
@@ -535,11 +681,18 @@ def rapor_yazdir(met, kriterler, basarili, analiz_ayar):
     print("Alçak irtifa takip (adım " + str(alcak["adim_sayisi"]) + ", eşleşen " + str(alcak["eslesen_adim_sayisi"]) + "):")
     gi = alcak["gercek_yatay_hata_m"]
     ki = alcak["kamera_yatay_hata_m"]
+    pxi = alcak["piksel_hatasi_px"]
     print("  Yer-gerçeği ort/RMS/maks    : " + (y(gi["ortalama"]) + " / " + y(gi["rms"]) + " / " + y(gi["maks"]) if gi else "-") + " m")
     print("  Kamera ort/maks             : " + (y(ki["ortalama"]) + " / " + y(ki["maks"]) if ki else "-") + " m")
+    print("  Piksel hatası ort/maks      : " + (y(pxi["ortalama"]) + " / " + y(pxi["maks"]) if pxi else "-") + " px")
     print("  Kestirici hız hatası ort    : " + y(alcak["kestirici_hiz_hatasi_ortalama_mps"]) + " m/s")
     hm = met["hareketli_3m_takip"]["gercek_yatay_hata_m"]
     print("  Hareketli 3m ort/maks       : " + (y(hm["ortalama"]) + " / " + y(hm["maks"]) if hm else "-") + " m")
+    pid = met["pid_bilesenleri"]
+    if pid is not None:
+        print("PID bileşenleri (ort |.| ve maks |.|, m/s):")
+        print("  PID_X : " + _pid_satir_metni(pid["x"]))
+        print("  PID_Y : " + _pid_satir_metni(pid["y"]))
     print("Kayıp sayısı / toplam süre  : " + str(met["kayip_sayisi"]) + " / " + y(met["toplam_kayip_suresi_sn"]) + " sn")
     fark = met["kamera_vs_gercek_fark_m"]
     print("Kamera vs gerçek fark ort   : " + (y(fark["ortalama"]) if fark else "-") + " m")
@@ -578,10 +731,15 @@ def veri_yukle_ve_hesapla(veri, hedef_yolu, gorev_yolu):
     ok, hedef_satirlari = csv_oku(hedef_yolu, hedef_zorunlu, hedef_sayisal, [], hk["zaman"])
     if not ok:
         return False, str(hedef_satirlari)
-    gorev_zorunlu = [gk[a] for a in anahtarlar["gorev"]]
-    gorev_sayisal = [gk[a] for a in anahtarlar["gorev"] if a not in ("durum", "olay")]
-    gorev_bos_izinli = [gk[a] for a in anahtarlar["gorev"] if a not in ("durum", "olay", "zaman", "elapsed", "adim")]
-    ok, gorev_satirlari = csv_oku(gorev_yolu, gorev_zorunlu, gorev_sayisal, gorev_bos_izinli, gk["zaman"])
+
+    gorev_zorunlu = [gk[a] for a in anahtarlar["gorev_zorunlu"]]
+    gorev_sayisal = [gk[a] for a in anahtarlar["gorev_zorunlu"] if a not in ("durum", "olay")]
+    gorev_bos_izinli = [gk[a] for a in anahtarlar["gorev_zorunlu"] if a not in ("durum", "olay", "zaman", "elapsed", "adim")]
+    gorev_opsiyonel = [gk[a] for a in anahtarlar["gorev_opsiyonel"]]
+    ok, gorev_satirlari = csv_oku(
+        gorev_yolu, gorev_zorunlu, gorev_sayisal, gorev_bos_izinli, gk["zaman"],
+        opsiyonel_kolonlar=gorev_opsiyonel,
+    )
     if not ok:
         return False, str(gorev_satirlari)
 
@@ -594,19 +752,32 @@ def veri_yukle_ve_hesapla(veri, hedef_yolu, gorev_yolu):
     return True, {"es": es, "met": met}
 
 
+def _pid_kompakt_metin(pid_ozet, eksen):
+    if pid_ozet is None or pid_ozet.get(eksen) is None:
+        return "-"
+    e = pid_ozet[eksen]
+    parcalar = []
+    for k in ("p", "i", "d"):
+        v = e.get(k)
+        parcalar.append("-" if v is None else f"{v['ort_mutlak']:.{_ONDALIK}f}")
+    return "/".join(parcalar)
+
+
 def karsilastirma_tablosu_yazdir(satirlar):
-    def fmt(deger):
-        return "-" if deger is None else f"{deger:.{_ONDALIK}f}"
+    def fmt(deger, ondalik=_ONDALIK):
+        return "-" if deger is None else f"{deger:.{ondalik}f}"
 
     basliklar = [
-        "Senaryo", "Takip Ort (m)", "Takip Maks (m)",
-        "Kayıp (adet)", "Kayıp Süre (sn)", "İniş Hatası (m)",
+        "Senaryo", "Takip Ort (m)", "Takip Maks (m)", "Hata Ort (px)",
+        "Kayıp", "Kayıp (sn)", "İniş (m)",
+        "PID_X |P|/|I|/|D|", "PID_Y |P|/|I|/|D|",
     ]
     matris = []
     for s in satirlar:
         matris.append([
-            s["senaryo"], fmt(s["takip_ort_m"]), fmt(s["takip_maks_m"]),
+            s["senaryo"], fmt(s["takip_ort_m"]), fmt(s["takip_maks_m"]), fmt(s["hata_ort_px"], 1),
             str(s["kayip_sayisi"]), fmt(s["kayip_sure_sn"]), fmt(s["inis_hata_m"]),
+            s["pid_x_ozet"], s["pid_y_ozet"],
         ])
     genislikler = [
         max(len(basliklar[i]), *(len(r[i]) for r in matris))
@@ -635,15 +806,25 @@ def klasorleri_karsilastir(veri, klasorler):
             print("[HATA] (" + klasor + ") " + str(sonuc))
             return False
         met = sonuc["met"]
-        hm = met["hareketli_3m_takip"]["gercek_yatay_hata_m"]
+        # Hareketli takip verisi varsa onu, sabit hedef testlerinde alçak takip verisini kullan
+        takip_ist = met["hareketli_3m_takip"]["gercek_yatay_hata_m"]
+        if takip_ist is None:
+            takip_ist = met["alcak_takip"]["gercek_yatay_hata_m"]
+        px_ist = met["hareketli_3m_takip"]["piksel_hatasi_px"]
+        if px_ist is None:
+            px_ist = met["alcak_takip"]["piksel_hatasi_px"]
         inis = met["inis"]
+        pid = met["pid_bilesenleri"]
         satirlar.append({
             "senaryo": os.path.basename(os.path.normpath(klasor)),
-            "takip_ort_m": None if hm is None else hm["ortalama"],
-            "takip_maks_m": None if hm is None else hm["maks"],
+            "takip_ort_m": None if takip_ist is None else takip_ist["ortalama"],
+            "takip_maks_m": None if takip_ist is None else takip_ist["maks"],
+            "hata_ort_px": None if px_ist is None else px_ist["ortalama"],
             "kayip_sayisi": met["kayip_sayisi"],
             "kayip_sure_sn": met["toplam_kayip_suresi_sn"],
             "inis_hata_m": None if inis is None else inis["inis_merkez_hatasi_m"],
+            "pid_x_ozet": _pid_kompakt_metin(pid, "x"),
+            "pid_y_ozet": _pid_kompakt_metin(pid, "y"),
         })
     ok, mesaj = karsilastirma_tablosu_yazdir(satirlar)
     if not ok:
@@ -661,9 +842,12 @@ def analiz_calistir(veri, hedef_yolu, gorev_yolu):
     es, met = sonuc["es"], sonuc["met"]
 
     grafik_sonuclari = []
-    for isim, fonksiyon in (("yorunge", lambda: grafik_yorunge(es, met, analiz_ayar, goruntu_ayar)),
-                            ("hata_irtifa", lambda: grafik_hata_irtifa(es, met, analiz_ayar, takip_ayar)),
-                            ("hiz_kestirim", lambda: grafik_hiz_kestirim(es, analiz_ayar))):
+    for isim, fonksiyon in (
+        ("yorunge", lambda: grafik_yorunge(es, met, analiz_ayar, goruntu_ayar)),
+        ("hata_irtifa", lambda: grafik_hata_irtifa(es, met, analiz_ayar, takip_ayar)),
+        ("hiz_kestirim", lambda: grafik_hiz_kestirim(es, analiz_ayar)),
+        ("pid_bilesenleri", lambda: grafik_pid_bilesenleri(es, met, analiz_ayar, takip_ayar)),
+    ):
         ok, mesaj = fonksiyon()
         grafik_sonuclari.append(ok)
         print("[GRAFIK " + isim + "] " + str(ok) + " | " + str(mesaj))
