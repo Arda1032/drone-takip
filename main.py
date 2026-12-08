@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """
-main.py - TARAMA + tam otonom görev + gorev_kaydi.csv kaydı + canlı kamera penceresi + otomatik platform süreci/tetik.
-Kullanım: python3 main.py [--senaryo normal|kayip] [--harici-hedef]
+main.py - TARAMA + piksel tabanlı ayrı PID_X/PID_Y (BODY_NED) + tam otonom görev +
+          gorev_kaydi.csv (P/I/D kayıtlı) + canlı kamera penceresi + otomatik platform süreci/tetik.
+Kullanım: python3 main.py [--senaryo normal|kayip|anlik_kacis] [--harici-hedef] [--kontrolcu PID|P]
 """
 
 import argparse
@@ -20,159 +21,113 @@ import takip as t
 
 
 # ==============================================================================
+# 0) KONTROLCU (PID / P) AYARLARI
+# ==============================================================================
+# Kontrolcü seçimi: "PID" veya "P" ("P" seçildiğinde I ve D devre dışı kalır)
+KONTROLCU_TIPI = "PID"
+# Eksen bazlı piksel PID kazançları [kp, ki, kd]
+# (PID_X: görüntü yatay -> gövde sağ/sol, PID_Y: görüntü dikey -> gövde ileri/geri)
+PID_X = [0.0045, 0.0, 0.0004]
+PID_Y = [0.0045, 0.000001, 0.0004]
+# Merkezde sayılma piksel toleransı (px) ve ardışık sabit kare sayısı
+MERKEZ_TOLERANS_PX = 40.0
+MERKEZ_SABIT_KARE = 10
+
+
+# ==============================================================================
 # 1) MAVLINK
 # ==============================================================================
-# Komut ve COMMAND_ACK için UDP bağlantısı
 MAV_KOMUT_ADRESI = "udpin:127.0.0.1:14550"
-# Telemetri (konum, yönelim, heartbeat) için UDP bağlantısı
 MAV_TELEMETRI_ADRESI = "udpin:127.0.0.1:14551"
-# İlk otopilot heartbeat bekleme süresi (sn)
 MAV_HEARTBEAT_TIMEOUT_SN = 15.0
-# Komut onayı (COMMAND_ACK) bekleme süresi (sn)
 MAV_ACK_TIMEOUT_SN = 5.0
-# Uçuş modu değişimi doğrulama süresi (sn)
 MAV_MOD_DOGRULAMA_TIMEOUT_SN = 10.0
-# Arm işlemi doğrulama süresi (sn)
 MAV_ARM_TIMEOUT_SN = 10.0
-# İlk eksiksiz telemetri seti bekleme süresi (sn)
 MAV_ILK_TELEMETRI_TIMEOUT_SN = 10.0
-# Bekleme döngülerinde yoklama aralığı (sn)
 MAV_BEKLEME_POLL_SN = 0.1
-# Telemetri kuyruğu tek seferde en fazla kaç mesaj temizleyecek
 MAV_MAKS_KUYRUK_ADIMI = 2000
-# Komut kuyruğu tek seferde en fazla kaç mesaj temizleyecek
 MAV_MAKS_KOMUT_KUYRUK_ADIMI = 5000
-# Telemetri verisinin taze sayılacağı en büyük yaş (sn)
 MAV_MAKS_VERI_YASI_SN = 2.5
-# Otopilottan istenen telemetri mesaj aralıkları (mikrosaniye; 50000 us = 20 Hz)
 MAV_MESAJ_ARALIKLARI_US = {"LOCAL_POSITION_NED": 50000, "ATTITUDE": 50000}
 
 
 # ==============================================================================
 # 2) UCUS
 # ==============================================================================
-# Otonom kalkış ve hız kontrolü için uçuş modu
 UCUS_KALKIS_MODU = "GUIDED"
-# Acil eve dönüş modu
 UCUS_RTL_MODU = "RTL"
-# Kalkış irtifasına varış toleransı (m)
 UCUS_IRTIFA_TOLERANS_M = 0.5
-# Kalkışın tamamlanması için azami süre (sn)
 UCUS_KALKIS_TIMEOUT_SN = 30.0
-# Drone'a gönderilebilecek en yüksek yatay hız (m/s)
 UCUS_MAKS_YATAY_HIZ_MPS = 2.2
-# En yüksek yükselme hızı (m/s)
 UCUS_MAKS_YUKSELME_HIZI_MPS = 2.0
-# En yüksek alçalma hızı (m/s)
 UCUS_MAKS_ALCALMA_HIZI_MPS = 1.5
-# Hız komutu gönderme frekansı (Hz)
 UCUS_HIZ_KOMUT_HZ = 20.0
-# Görevin geçerli sayılması için gereken en düşük komut frekansı (Hz)
 UCUS_MIN_HIZ_KOMUT_HZ = 10.0
-# Süreli hız komutunda azami adım sayısı
 UCUS_HIZ_KOMUT_MAKS_ADIM = 1000
-# Süreli hız komutundan sonra gerçek hızın doğrulanıp doğrulanmayacağı
 UCUS_HIZ_DOGRULAMA_AKTIF = True
-# Hız doğrulamasında izin verilen en büyük fark (m/s)
 UCUS_HIZ_DOGRULAMA_TOLERANS_MPS = 0.6
-# RTL ile yere inip disarm olması için azami süre (sn)
 UCUS_RTL_TIMEOUT_SN = 120.0
-# RTL moduna geçiş deneme sayısı
 UCUS_RTL_DENEME_SAYISI = 3
 
 
 # ==============================================================================
 # 3) KAMERA
 # ==============================================================================
-# Gazebo kamera görüntüsü topic adı
 KAMERA_TOPIC = "/world/hareketli_inis/model/iris_with_gimbal/model/gimbal/link/pitch_link/sensor/camera/image"
-# Kamera görüntü genişliği (piksel)
 KAMERA_GENISLIK_PX = 640
-# Kamera görüntü yüksekliği (piksel)
 KAMERA_YUKSEKLIK_PX = 480
-# Kamera yatay görüş açısı (derece; Gazebo iris kamera modelindeki 2.0 rad)
 KAMERA_FOV_YATAY_DEG = math.degrees(2.0)
-# Yatay odak uzaklığı (piksel; genişlik ve yatay FOV'dan hesaplanır)
 KAMERA_FX = KAMERA_GENISLIK_PX / (2.0 * math.tan(math.radians(KAMERA_FOV_YATAY_DEG) / 2.0))
-# Dikey odak uzaklığı (piksel; kare piksel varsayımıyla fx'e eşit)
 KAMERA_FY = KAMERA_FX
-# Görüntü merkezi yatay koordinatı (piksel)
 KAMERA_CX = KAMERA_GENISLIK_PX / 2.0
-# Görüntü merkezi dikey koordinatı (piksel)
 KAMERA_CY = KAMERA_YUKSEKLIK_PX / 2.0
-# İlk kamera karesinin gelmesi için bekleme süresi (sn)
 KAMERA_ILK_KARE_TIMEOUT_SN = 10.0
-# Bir kamera karesinin taze sayılacağı azami yaş (sn)
 KAMERA_MAKS_KARE_YASI_SN = 0.5
-# Kamera bekleme döngüsü yoklama aralığı (sn)
 KAMERA_BEKLEME_POLL_SN = 0.05
-# Hedef platform yüzeyinin yerden yüksekliği (m)
 KAMERA_PLATFORM_YUKSEKLIGI_M = 0.12
-# Piksel->metre dönüşümü için gereken en düşük etkili irtifa (m)
 KAMERA_MIN_ETKILI_IRTIFA_M = 0.5
-# Kamera görüntü eksenlerinden gövde eksenlerine işaret eşlemesi
 KAMERA_ILERI_EKSEN_ISARETI = -1.0
 KAMERA_SAG_EKSEN_ISARETI = 1.0
-# Gimbal stabilize olduğu için roll/pitch telafisinin aktifliği
 KAMERA_ROLL_PITCH_TELAFI_AKTIF = False
-# Kamera ile gövde arasındaki yaw ofseti (derece)
 KAMERA_YAW_OFSET_DEG = 0.0
 
 
 # ==============================================================================
 # 4) GORUNTU
 # ==============================================================================
-# Kırmızı renk HSV alt/üst eşikleri (hue 0 ve 180 çevresinde iki bant)
 GORUNTU_HSV_ALT_1 = [0, 120, 70]
 GORUNTU_HSV_UST_1 = [10, 255, 255]
 GORUNTU_HSV_ALT_2 = [170, 120, 70]
 GORUNTU_HSV_UST_2 = [180, 255, 255]
-# Gürültü temizleme morfoloji çekirdek boyutu (piksel) ve iterasyonları
 GORUNTU_MORFOLOJI_CEKIRDEK_PX = 3
 GORUNTU_MORFOLOJI_ACMA_ITER = 1
 GORUNTU_MORFOLOJI_KAPAMA_ITER = 2
-# Reddedilen kontur raporuna girmek için en küçük alan (piksel^2)
 GORUNTU_RET_RAPOR_MIN_ALAN_PX = 40.0
-# Tek karede raporlanacak en fazla reddedilen kontur sayısı
 GORUNTU_MAKS_REDDEDILEN = 10
-# Kontur alanı için sabit alt ve üst sınırlar (piksel^2)
 GORUNTU_MIN_ALAN_PX = 250.0
 GORUNTU_MAKS_ALAN_PX = 290000.0
-# Hedef kare platformun gerçek kenar uzunluğu (m)
 GORUNTU_HEDEF_KENAR_M = 2.0
-# İrtifaya bağlı beklenen alan için alt/üst kabul çarpanları
 GORUNTU_DINAMIK_ALAN_ALT = 0.35
 GORUNTU_DINAMIK_ALAN_UST = 2.2
-# Çokgen yaklaştırma (approxPolyDP) çevre oranı
 GORUNTU_APPROX_EPSILON = 0.04
-# Şekil kabul eşikleri (doluluk, en-boy oranı, kaplama oranı)
 GORUNTU_MIN_SOLIDITY = 0.85
 GORUNTU_MIN_EN_BOY = 0.7
 GORUNTU_MAKS_EN_BOY = 1.4
 GORUNTU_MIN_EXTENT = 0.75
-# Canlı OpenCV kamera izleme penceresinin açık olup olmayacağı
 GORUNTU_CANLI_PENCERE_AKTIF = True
 
 
 # ==============================================================================
 # 5) TARAMA
 # ==============================================================================
-# Görev başında alan taraması yapılıp yapılmayacağı
 TARAMA_AKTIF = True
-# Tarama uçuş irtifası (m)
 TARAMA_IRTIFA_M = 15.0
-# Tarama sırasında yatay uçuş hızı (m/s)
 TARAMA_HIZ_MPS = 2.0
-# Tarama yatay ve dikey oransal kazançları
 TARAMA_KP_YATAY = 0.6
 TARAMA_KP_DIKEY = 0.5
-# Bir tarama noktasına varıldı sayılma yarıçapı (m)
 TARAMA_VARIS_TOLERANS_M = 1.5
-# Taramadan takibe geçmek için gereken ardışık tespit karesi sayısı
 TARAMA_TESPIT_ONAY_ADIM = 3
-# Platform hareket tetiğinin gönderileceği tarama noktası indeksi
 TARAMA_TETIK_WP_INDEKSI = 2
-# Taranacak alan boyutları (m), alan merkezi [kuzey_m, dogu_m] (NED) ve şerit örtüşme oranı (0..1)
 TARAMA_ALAN_KUZEY_M = 40.0
 TARAMA_ALAN_DOGU_M = 40.0
 TARAMA_MERKEZ_NED = [-15.0, 10.0]
@@ -182,40 +137,27 @@ TARAMA_ORTUSME_ORANI = 0.30
 # ==============================================================================
 # 6) TAKIP
 # ==============================================================================
-# Görev başlangıç (kalkış) irtifası (m)
 TAKIP_BASLANGIC_IRTIFASI_M = 15.0
-# Alçak irtifa takip hedef yüksekliği (m)
 TAKIP_IRTIFASI_M = 3.0
-# Takip irtifası kabul bandı (+/- m)
-TAKIP_IRTIFA_BANT_M = 0.4
+# Asimetrik dikey bant: biraz üstündeyse alçal, belirgin altındaysa yavaş yüksel
+TAKIP_IRTIFA_UST_BANT_M = 0.15
+TAKIP_IRTIFA_ALT_BANT_M = 0.50
+TAKIP_ALCALMA_HIZI_MPS = 0.5
+TAKIP_YAVAS_YUKSELME_HIZI_MPS = 0.25
 # Gimbal aşağı bakış açısı (derece) ve yerleşme bekleme süresi (sn)
 TAKIP_GIMBAL_PITCH_DEG = -90.0
 TAKIP_GIMBAL_YERLESME_SN = 2.0
-# 2D Alpha-Beta hedef hız kestiricisi kazançları
+# 2D Alpha-Beta hedef hız kestiricisi ve ileri besleme (FF)
 TAKIP_ALPHA = 0.3
 TAKIP_BETA = 0.04
-# Kestirici en küçük dt ve uzun kopma sonrası sıfırlama eşiği (sn)
 TAKIP_KESTIRICI_MIN_DT_SN = 0.015
 TAKIP_KESTIRICI_SIFIRLAMA_DT_SN = 1.0
-# Kestirilen hedef hızının üst sınırı (m/s)
 TAKIP_MAKS_KESTIRIM_HIZI_MPS = 2.5
-# İleri beslemenin (feedforward) devreye girmesi için en az örnek sayısı
 TAKIP_FF_MIN_ORNEK = 10
-# Yatay oransal kazanç, ileri besleme katsayısı ve ölü bant (m)
-TAKIP_KP_YATAY = 0.5
-TAKIP_KI_YATAY = 0.025
-TAKIP_KD_YATAY = 0.06
-TAKIP_I_MAKS_MPS = 0.15
-TAKIP_D_FILTRE_ALPHA = 0.15
 TAKIP_KP_FF = 1.0
-TAKIP_OLU_BANT_M = 0.15
-# Dikey kazanç ve huni (kademeli alçalma) parametreleri
-TAKIP_KP_DIKEY = 0.5
-TAKIP_ALCALMA_HIZI_MPS = 1.0
-TAKIP_ALCALMA_MIN_HATA_M = 0.6
-TAKIP_ALCALMA_HATA_IRTIFA_ORANI = 0.15
-# Takip aşamasında hedefin merkezde sayılacağı yatay hata toleransı (m)
-TAKIP_YATAY_TOLERANS_M = 0.5
+# PID anti-windup sınırı (m/s) ve türev EMA filtresi
+TAKIP_I_MAKS_MPS = 0.5
+TAKIP_D_FILTRE_ALPHA = 0.3
 # Debug ekran görüntüsü dosya adları
 TAKIP_DEBUG_YUKSEK_DOSYASI = "debug_tespit_yuksek.png"
 TAKIP_DEBUG_ALCAK_DOSYASI = "debug_tespit_alcak.png"
@@ -225,40 +167,22 @@ TAKIP_DEBUG_SON_ALCAK_DOSYASI = "debug_tespit_son_alcak.png"
 # ==============================================================================
 # 7) INIS VE KAYIP
 # ==============================================================================
-# Platform durma tespiti: hız eşiği (m/s), konum yarıçapı (m) ve onay süresi (sn)
 INIS_DURMA_HIZ_ESIGI_MPS = 0.1
 INIS_DURMA_KONUM_YARICAP_M = 0.25
 INIS_DURMA_ONAY_SURESI_SN = 2.5
-# Platformun tekrar harekete geçtiğini gösteren histerezis eşikleri
 INIS_DURMA_BOZULMA_MESAFESI_M = 0.5
 INIS_DURMA_BOZULMA_HIZ_MPS = 0.35
-# Kayıp kurtarmadan takibe dönmek için gereken ardışık tespit sayısı
 INIS_YENIDEN_YAKALAMA_ADIM = 3
-# Hedef kaybında tahmini takip süresi (sn), toplam arama süresi (sn), +yükselme (m), tavan (m) ve yükselme hızı (m/s)
 INIS_TAHMINI_TAKIP_SURESI_SN = 2.0
 INIS_TAKIP_KACIRMA_TOLERANS_SN = 0.6
 INIS_ARAMA_TIMEOUT_SN = 20.0
 INIS_ARAMA_YUKSELME_M = 5.0
 INIS_ARAMA_MAKS_IRTIFA_M = 18.0
 INIS_ARAMA_YUKSELME_HIZI_MPS = 1.0
-# Son ortalama hedef irtifası (m) ve kabul bandı (+/- m)
-INIS_SON_YAKLASMA_IRTIFASI_M = 1.15
-INIS_SON_IRTIFA_BANT_M = 0.15
-# Son ortalama yatay/dikey kazançlar, ölü bant ve alçalma parametreleri
-INIS_SON_KP_YATAY = 0.5
-INIS_SON_KI_YATAY = 0.05
-INIS_SON_KD_YATAY = 0.12
-INIS_SON_I_MAKS_MPS = 0.25
-INIS_SON_KP_DIKEY = 0.5
-INIS_SON_OLU_BANT_M = 0.08
-INIS_SON_ALCALMA_HATA_M = 0.25
-INIS_SON_ALCALMA_HIZI_MPS = 0.4
-# LAND öncesi son iniş onay kriterleri (hata, drone hızı, onay süresi, fren süresi)
-INIS_YATAY_TOLERANS_M = 0.18
-INIS_MAKS_DRONE_HIZI_MPS = 0.15
-INIS_ONAY_SURESI_SN = 1.5
-INIS_ONCESI_FREN_SN = 1.0
-# Otopilot iniş modu, iniş zaman aşımı (sn) ve disarm son irtifa eşiği (m)
+INIS_KAYIP_KP_YATAY = 0.5
+# Son ortalama hedef irtifası (~1 m) ve iniş hızı sınırı
+INIS_SON_YAKLASMA_IRTIFASI_M = 1.0
+INIS_MAKS_DRONE_HIZI_MPS = 0.25
 INIS_MODU = "LAND"
 INIS_TIMEOUT_SN = 45.0
 INIS_MAKS_SON_IRTIFA_M = 0.6
@@ -266,26 +190,21 @@ INIS_MAKS_SON_IRTIFA_M = 0.6
 GOREV_TIMEOUT_SN = 300.0
 GOREV_MAKS_ADIM = 8000
 GOREV_TELEMETRI_KAYIP_TIMEOUT_SN = 2.0
-# İsteğe bağlı yapay görüntü kesintisi testi ayarları
 KAYIP_TEST_AKTIF = False
 KAYIP_TEST_GECIKME_SN = 5.0
 KAYIP_TEST_SURE_SN = 1.5
-# Görev döngüsünde kaç adımda bir terminal logu yazılacağı
 GOREV_LOG_ARALIK_ADIM = 40
 
 
 # ==============================================================================
 # 8) HEDEF HAREKET VE SENKRON
 # ==============================================================================
-# Gazebo dünya ve hareketli platform model adları
 DUNYA_ADI = "hareketli_inis"
 HEDEF_MODEL_ADI = "hedef_kare_platform"
-# Platform başlangıç konumu (Gazebo ENU, m) ve yönelimi (derece)
 HEDEF_BASLANGIC_X = 5.0
 HEDEF_BASLANGIC_Y = -26.0
 HEDEF_BASLANGIC_Z = 0.1
 HEDEF_BASLANGIC_YAW_DEG = 0.0
-# Normal senaryo yörünge parametreleri (hız, düz mesafe, yay yarıçapı/açısı, yön, bekleme)
 HEDEF_HIZ_MPS = 0.5
 HEDEF_DUZ_MESAFE_M = 20.0
 HEDEF_YAY_YARICAP_M = 10.0
@@ -293,21 +212,18 @@ HEDEF_YAY_ACISI_DEG = 90.0
 HEDEF_SOLA_DONUS = True
 HEDEF_SABIT_SURE_SN = 30.0
 HEDEF_DURDUKTAN_SONRA_BEKLEME_SN = 5.0
-# Kayıp senaryosu (ön takip + yüksek hızlı kaçış) parametreleri
 KAYIP_ON_TAKIP_AKTIF = True
 KAYIP_ON_TAKIP_HIZ_MPS = 0.5
 KAYIP_ON_TAKIP_SURE_SN = 28.0
 KAYIP_KACIS_HIZ_MPS = 3.0
 KAYIP_KACIS_MESAFE_M = 120.0
 KAYIP_KACIS_YON_DEG = 0.0
-# Anlık kaçış senaryosu (0.5 m/s -> 2.5 sn 4.0 m/s -> 0.5 m/s -> durma) parametreleri
 ANLIK_KACIS_NORMAL_HIZ_MPS = 0.5
 ANLIK_KACIS_ON_TAKIP_SURE_SN = 32.0
 ANLIK_KACIS_HIZ_MPS = 4.0
 ANLIK_KACIS_SURE_SN = 2.5
 ANLIK_KACIS_SONRASI_SURE_SN = 19.5
 ANLIK_KACIS_YON_DEG = 0.0
-# Platform hareket döngüsü frekans ve zaman aşımı ayarları
 HEDEF_GUNCELLEME_HZ = 20.0
 HEDEF_MIN_HZ = 10.0
 HEDEF_HZ_PENCERE_SN = 1.0
@@ -319,7 +235,6 @@ HEDEF_ON_DOGRULAMA_BEKLEME_SN = 0.5
 HEDEF_ILETISIM_YONTEMI = "otomatik"
 HEDEF_CLI_TIMEOUT_SN = 5.0
 HEDEF_LOG_ARALIK_ADIM = 20
-# Drone ile platform alt süreci arasındaki tetik ve süreç yönetimi ayarları
 SENKRON_TETIK_DOSYASI = "hedef_tetik.flag"
 SENKRON_TETIK_TIMEOUT_SN = 90.0
 SENKRON_ALT_SUREC_HAZIR_TIMEOUT_SN = 15.0
@@ -332,29 +247,30 @@ SENKRON_ALT_SUREC_LOG = "hedef_hareket.log"
 # ==============================================================================
 # 9) KAYIT VE ANALIZ
 # ==============================================================================
-# Yer-gerçeği ve görev kayıt CSV dosya adları ile diske yazma (flush) aralıkları
 HEDEF_CSV_DOSYASI = "hedef_gercek.csv"
 HEDEF_CSV_FLUSH_ADIM = 10
 GOREV_CSV_DOSYASI = "gorev_kaydi.csv"
 GOREV_CSV_FLUSH_ADIM = 20
-# Analiz zaman eşleme ve iniş doğrulama eşikleri
 ANALIZ_SON_DURDU_UZATMA_SN = 120.0
 ANALIZ_MAKS_ESLEME_BOSLUK_SN = 5.0
 ANALIZ_MAKS_INIS_HATASI_M = 0.5
-# Analiz çıktı dosya adları
 ANALIZ_OZET_JSON = "gorev_ozet.json"
 ANALIZ_GRAFIK_YORUNGE = "grafik_yorunge_2d.png"
 ANALIZ_GRAFIK_HATA = "grafik_hata_ve_irtifa.png"
 ANALIZ_GRAFIK_HIZ = "grafik_hiz_ve_kestirim.png"
+ANALIZ_GRAFIK_PID = "grafik_pid_bilesenleri.png"
 
 
 _ONDALIK = 3
 _GOREV_CSV_KOLONLAR = [
     "timestamp_epoch", "elapsed_sn", "adim", "durum", "irtifa_m",
     "drone_n", "drone_e", "drone_vn", "drone_ve", "drone_vd",
-    "tespit_var", "kamera_hata_n", "kamera_hata_e", "kamera_yatay_hata_m",
+    "tespit_var", "hata_x_px", "hata_y_px", "piksel_hatasi_px", "merkez_sayaci",
+    "kamera_hata_n", "kamera_hata_e", "kamera_yatay_hata_m",
     "kestirim_n", "kestirim_e", "kestirim_vn", "kestirim_ve", "kestirim_hiz_mps",
-    "komut_vn", "komut_ve", "komut_vd", "ucgen_ret_sayisi", "olay",
+    "pid_x_p", "pid_x_i", "pid_x_d", "pid_y_p", "pid_y_i", "pid_y_d",
+    "ff_ileri", "ff_sag", "komut_ileri", "komut_sag", "komut_vd",
+    "ucgen_ret_sayisi", "olay",
 ]
 
 
@@ -447,9 +363,19 @@ def ayarlari_getir():
             "ortusme_orani": TARAMA_ORTUSME_ORANI,
         },
         "takip": {
+            "kontrolcu_tipi": KONTROLCU_TIPI,
+            "pid_x": list(PID_X),
+            "pid_y": list(PID_Y),
+            "merkez_tolerans_px": MERKEZ_TOLERANS_PX,
+            "merkez_sabit_kare": MERKEZ_SABIT_KARE,
+            "kamera_x_govde_isareti": KAMERA_SAG_EKSEN_ISARETI,
+            "kamera_y_govde_isareti": KAMERA_ILERI_EKSEN_ISARETI,
             "baslangic_irtifasi_m": TAKIP_BASLANGIC_IRTIFASI_M,
             "takip_irtifasi_m": TAKIP_IRTIFASI_M,
-            "irtifa_bant_m": TAKIP_IRTIFA_BANT_M,
+            "irtifa_ust_bant_m": TAKIP_IRTIFA_UST_BANT_M,
+            "irtifa_alt_bant_m": TAKIP_IRTIFA_ALT_BANT_M,
+            "alcalma_hizi_mps": TAKIP_ALCALMA_HIZI_MPS,
+            "yavas_yukselme_hizi_mps": TAKIP_YAVAS_YUKSELME_HIZI_MPS,
             "gimbal_pitch_deg": TAKIP_GIMBAL_PITCH_DEG,
             "gimbal_yerlesme_suresi_sn": TAKIP_GIMBAL_YERLESME_SN,
             "alpha": TAKIP_ALPHA,
@@ -458,18 +384,9 @@ def ayarlari_getir():
             "kestirici_sifirlama_dt_sn": TAKIP_KESTIRICI_SIFIRLAMA_DT_SN,
             "maks_kestirim_hizi_mps": TAKIP_MAKS_KESTIRIM_HIZI_MPS,
             "feedforward_min_ornek": TAKIP_FF_MIN_ORNEK,
-            "kp_yatay": TAKIP_KP_YATAY,
-            "ki_yatay": TAKIP_KI_YATAY,
-            "kd_yatay": TAKIP_KD_YATAY,
+            "kp_ff": TAKIP_KP_FF,
             "i_maks_mps": TAKIP_I_MAKS_MPS,
             "d_filtre_alpha": TAKIP_D_FILTRE_ALPHA,
-            "kp_ff": TAKIP_KP_FF,
-            "olu_bant_m": TAKIP_OLU_BANT_M,
-            "kp_dikey": TAKIP_KP_DIKEY,
-            "alcalma_hizi_mps": TAKIP_ALCALMA_HIZI_MPS,
-            "alcalma_min_hata_m": TAKIP_ALCALMA_MIN_HATA_M,
-            "alcalma_hata_irtifa_orani": TAKIP_ALCALMA_HATA_IRTIFA_ORANI,
-            "takip_yatay_tolerans_m": TAKIP_YATAY_TOLERANS_M,
             "debug_yuksek_dosyasi": TAKIP_DEBUG_YUKSEK_DOSYASI,
             "debug_alcak_dosyasi": TAKIP_DEBUG_ALCAK_DOSYASI,
             "debug_son_alcak_dosyasi": TAKIP_DEBUG_SON_ALCAK_DOSYASI,
@@ -486,20 +403,9 @@ def ayarlari_getir():
             "arama_yukselme_m": INIS_ARAMA_YUKSELME_M,
             "arama_maks_irtifa_m": INIS_ARAMA_MAKS_IRTIFA_M,
             "arama_yukselme_hizi_mps": INIS_ARAMA_YUKSELME_HIZI_MPS,
+            "kayip_kp_yatay": INIS_KAYIP_KP_YATAY,
             "son_yaklasma_irtifasi_m": INIS_SON_YAKLASMA_IRTIFASI_M,
-            "son_irtifa_bant_m": INIS_SON_IRTIFA_BANT_M,
-            "son_kp_yatay": INIS_SON_KP_YATAY,
-            "son_ki_yatay": INIS_SON_KI_YATAY,
-            "son_kd_yatay": INIS_SON_KD_YATAY,
-            "son_i_maks_mps": INIS_SON_I_MAKS_MPS,
-            "son_kp_dikey": INIS_SON_KP_DIKEY,
-            "son_olu_bant_m": INIS_SON_OLU_BANT_M,
-            "son_alcalma_hata_m": INIS_SON_ALCALMA_HATA_M,
-            "son_alcalma_hizi_mps": INIS_SON_ALCALMA_HIZI_MPS,
-            "inis_yatay_tolerans_m": INIS_YATAY_TOLERANS_M,
             "inis_maks_drone_hizi_mps": INIS_MAKS_DRONE_HIZI_MPS,
-            "inis_onay_suresi_sn": INIS_ONAY_SURESI_SN,
-            "inis_oncesi_fren_sn": INIS_ONCESI_FREN_SN,
             "inis_modu": INIS_MODU,
             "inis_timeout_sn": INIS_TIMEOUT_SN,
             "inis_maks_son_irtifa_m": INIS_MAKS_SON_IRTIFA_M,
@@ -586,6 +492,7 @@ def ayarlari_getir():
             "grafik_yorunge_dosyasi": ANALIZ_GRAFIK_YORUNGE,
             "grafik_hata_dosyasi": ANALIZ_GRAFIK_HATA,
             "grafik_hiz_dosyasi": ANALIZ_GRAFIK_HIZ,
+            "grafik_pid_dosyasi": ANALIZ_GRAFIK_PID,
         },
     }
 
@@ -598,6 +505,7 @@ def ayarlari_getir():
     else:
         sonuc["tarama"]["noktalar_ned"] = []
     return sonuc
+
 
 def gorev_kaydi_ayar_dogrula(kayit_ayar):
     if not isinstance(kayit_ayar, dict):
@@ -663,15 +571,18 @@ def kayit_kapat(kayit_durumu):
 def bos_satir_olustur(epoch, elapsed, adim, durum_adi, olay):
     return {
         "timestamp_epoch": epoch, "elapsed_sn": elapsed, "adim": adim, "durum": durum_adi, "irtifa_m": "",
-        "drone_n": "", "drone_e": "", "drone_vn": "", "drone_ve": "", "drone_vd": "", "tespit_var": "",
+        "drone_n": "", "drone_e": "", "drone_vn": "", "drone_ve": "", "drone_vd": "",
+        "tespit_var": "", "hata_x_px": "", "hata_y_px": "", "piksel_hatasi_px": "", "merkez_sayaci": "",
         "kamera_hata_n": "", "kamera_hata_e": "", "kamera_yatay_hata_m": "",
         "kestirim_n": "", "kestirim_e": "", "kestirim_vn": "", "kestirim_ve": "", "kestirim_hiz_mps": "",
-        "komut_vn": "", "komut_ve": "", "komut_vd": "", "ucgen_ret_sayisi": "", "olay": olay,
+        "pid_x_p": "", "pid_x_i": "", "pid_x_d": "", "pid_y_p": "", "pid_y_i": "", "pid_y_d": "",
+        "ff_ileri": "", "ff_sag": "", "komut_ileri": "", "komut_sag": "", "komut_vd": "",
+        "ucgen_ret_sayisi": "", "olay": olay,
     }
 
 
-def dongu_satiri_olustur(epoch, elapsed, adim, dmr, telem, hata, kestirim, tespit_var, uygulanan,
-                         ucgen_ret_sayisi, olay):
+def dongu_satiri_olustur(epoch, elapsed, adim, dmr, telem, hata_px, hata_ned, kestirim, tespit_var,
+                         uygulanan, ucgen_ret_sayisi, olay):
     if dmr is None or telem is None:
         satir = bos_satir_olustur(epoch, elapsed, adim, "TELEMETRI_YOK", olay)
     else:
@@ -682,20 +593,35 @@ def dongu_satiri_olustur(epoch, elapsed, adim, dmr, telem, hata, kestirim, tespi
         satir["drone_vn"] = telem["ned"]["vx"]
         satir["drone_ve"] = telem["ned"]["vy"]
         satir["drone_vd"] = telem["ned"]["vz"]
+        satir["merkez_sayaci"] = dmr["merkez_sayaci"]
+        pid = dmr.get("pid")
+        if isinstance(pid, dict):
+            satir["pid_x_p"] = pid["x_p"]
+            satir["pid_x_i"] = pid["x_i"]
+            satir["pid_x_d"] = pid["x_d"]
+            satir["pid_y_p"] = pid["y_p"]
+            satir["pid_y_i"] = pid["y_i"]
+            satir["pid_y_d"] = pid["y_d"]
+            satir["ff_ileri"] = pid["ff_ileri"]
+            satir["ff_sag"] = pid["ff_sag"]
     satir["tespit_var"] = int(tespit_var)
-    if tespit_var and hata is not None:
-        satir["kamera_hata_n"] = hata["hata_n_m"]
-        satir["kamera_hata_e"] = hata["hata_e_m"]
-        satir["kamera_yatay_hata_m"] = hata["yatay_mesafe_m"]
+    if tespit_var and hata_px is not None:
+        satir["hata_x_px"] = hata_px["hata_x_px"]
+        satir["hata_y_px"] = hata_px["hata_y_px"]
+        satir["piksel_hatasi_px"] = hata_px["piksel_hatasi_px"]
+    if tespit_var and hata_ned is not None:
+        satir["kamera_hata_n"] = hata_ned["hata_n_m"]
+        satir["kamera_hata_e"] = hata_ned["hata_e_m"]
+        satir["kamera_yatay_hata_m"] = hata_ned["yatay_mesafe_m"]
         if kestirim is not None:
             satir["kestirim_n"] = kestirim["hedef_n"]
             satir["kestirim_e"] = kestirim["hedef_e"]
             satir["kestirim_vn"] = kestirim["hedef_vn"]
             satir["kestirim_ve"] = kestirim["hedef_ve"]
             satir["kestirim_hiz_mps"] = kestirim["hedef_hiz_mps"]
-    vn_u, ve_u, vd_u = uygulanan
-    satir["komut_vn"] = vn_u
-    satir["komut_ve"] = ve_u
+    ileri_u, sag_u, vd_u = uygulanan
+    satir["komut_ileri"] = ileri_u
+    satir["komut_sag"] = sag_u
     satir["komut_vd"] = vd_u
     satir["ucgen_ret_sayisi"] = ucgen_ret_sayisi
     return True, satir
@@ -846,6 +772,7 @@ def algi_adimi(baglanti, kamera_durumu, kamera_ayar, goruntu_ayar, mav_ayar):
     ok, telem = b.telemetri_guncelle(baglanti, mav_ayar)
     if not ok:
         return True, {"hazir": False, "telem": None, "neden": "TELEMETRI: " + str(telem)}
+    telem["yaw_rad"] = telem["attitude"]["yaw"]
     ok, kare = g.en_guncel_kare_al(kamera_durumu, kamera_ayar)
     if not ok:
         return True, {"hazir": False, "telem": telem, "neden": "KAMERA: " + str(kare)}
@@ -854,6 +781,7 @@ def algi_adimi(baglanti, kamera_durumu, kamera_ayar, goruntu_ayar, mav_ayar):
         return False, "TESPIT_HATASI: " + str(tespit)
     return True, {"hazir": True, "neden": "", "telem": telem, "kare": kare["kare"], "kare_no": kare["kare_no"],
                   "kare_zaman": kare["zaman"], "tespit": tespit}
+
 
 def debug_kaydet_adimi(dbg, algi, tespit, alcakta, irtifa, durum_adi, takip_ayar, inis_ayar, goruntu_ayar):
     """Yüksek / alçak / son-alçak debug görüntülerini ilk uygun karede bir kez kaydeder."""
@@ -878,7 +806,7 @@ def debug_kaydet_adimi(dbg, algi, tespit, alcakta, irtifa, durum_adi, takip_ayar
         kaydet("ALCAK", takip_ayar["debug_alcak_dosyasi"])
         dbg["alcak"] = True
     if (not dbg["son_alcak"] and durum_adi == "SON_ORTALAMA"
-            and irtifa <= inis_ayar["son_yaklasma_irtifasi_m"] + inis_ayar["son_irtifa_bant_m"]):
+            and irtifa <= inis_ayar["son_yaklasma_irtifasi_m"] + takip_ayar["irtifa_ust_bant_m"]):
         kaydet("SON-ALCAK", takip_ayar["debug_son_alcak_dosyasi"])
         dbg["son_alcak"] = True
     return True, "DEBUG_ADIMI_TAMAM"
@@ -904,7 +832,7 @@ def gorev_dongusu(baglanti, kamera_durumu, takip_ayar, inis_ayar, kamera_ayar, g
                   kayit_durumu, kayit_ayar, gorev_t0, tarama_ayar, tetik_yolu, pencere):
     adim_suresi = 1.0 / ucus_ayar["hiz_komut_hz"]
     ondalik = _ONDALIK
-    esik_irtifa = takip_ayar["takip_irtifasi_m"] + takip_ayar["irtifa_bant_m"]
+    esik_irtifa = takip_ayar["takip_irtifasi_m"] + takip_ayar["irtifa_ust_bant_m"]
     baslangic = time.monotonic()
     hedef_zaman = baslangic
     onceki = None
@@ -912,7 +840,7 @@ def gorev_dongusu(baglanti, kamera_durumu, takip_ayar, inis_ayar, kamera_ayar, g
     adim = 0
     tespit_sayisi = 0
     ucgen_ret_sayisi = 0
-    son_kare_no = None
+    son_gorulen_kare_no = None
     son_kestirim = None
     min_irtifa = None
     alcak_toplam = 0.0
@@ -929,7 +857,7 @@ def gorev_dongusu(baglanti, kamera_durumu, takip_ayar, inis_ayar, kamera_ayar, g
     ok, kestirici = t.kestirici_olustur()
     if not ok:
         return False, "KESTIRICI_OLUSTURULAMADI: " + str(kestirici)
-    ok, dm = d.durum_olustur(tarama_ayar)
+    ok, dm = d.durum_olustur(tarama_ayar, takip_ayar)
     if not ok:
         return False, "DURUM_OLUSTURULAMADI: " + str(dm)
 
@@ -956,14 +884,16 @@ def gorev_dongusu(baglanti, kamera_durumu, takip_ayar, inis_ayar, kamera_ayar, g
 
         telem = algi["telem"]
         dmr = None
-        hata = None
+        hata_ned = None
+        hata_px = None
         tespit_var = False
+        yeni_kare = False
         if telem is None:
             if telem_kayip_baslangic is None:
                 telem_kayip_baslangic = simdi
             if simdi - telem_kayip_baslangic > inis_ayar["telemetri_kayip_timeout_sn"]:
                 return False, "TELEMETRI_KAYBI(" + algi["neden"] + ")"
-            vn, ve, vd = 0.0, 0.0, 0.0
+            ileri, sag, vd = 0.0, 0.0, 0.0
         else:
             telem_kayip_baslangic = None
             irtifa = telem["irtifa_m"]
@@ -973,9 +903,11 @@ def gorev_dongusu(baglanti, kamera_durumu, takip_ayar, inis_ayar, kamera_ayar, g
             if alcakta and bant_ilk_zaman is None:
                 bant_ilk_zaman = simdi
 
-            tespit_var = False
             olcum = None
             if algi["hazir"]:
+                yeni_kare = algi["kare_no"] != son_gorulen_kare_no
+                if yeni_kare:
+                    son_gorulen_kare_no = algi["kare_no"]
                 tespit = algi["tespit"]
                 ucgen_ret_sayisi += sum(1 for r in tespit["reddedilenler"] if r["neden"].startswith("UCGEN"))
                 ok, mesaj = debug_kaydet_adimi(dbg, algi, tespit, alcakta, irtifa, dm["durum"],
@@ -989,26 +921,34 @@ def gorev_dongusu(baglanti, kamera_durumu, takip_ayar, inis_ayar, kamera_ayar, g
                 return False, "KAYIP_TEST_HATASI: " + str(tespit_var)
 
             if tespit_var:
-                ok, hata = g.pikselden_ned_hataya(tespit["u"], tespit["v"], irtifa, telem["attitude"], kamera_ayar)
+                hata_x_px = tespit["u"] - kamera_ayar["cx"]
+                hata_y_px = tespit["v"] - kamera_ayar["cy"]
+                hata_px = {
+                    "hata_x_px": hata_x_px,
+                    "hata_y_px": hata_y_px,
+                    "piksel_hatasi_px": math.hypot(hata_x_px, hata_y_px),
+                }
+                ok, hata_ned = g.pikselden_ned_hataya(tespit["u"], tespit["v"], irtifa, telem["attitude"], kamera_ayar)
                 if not ok:
-                    return False, "PIKSEL_NED_HATASI: " + str(hata)
-                olcum = (telem["ned"]["x"] + hata["hata_n_m"], telem["ned"]["y"] + hata["hata_e_m"])
+                    return False, "PIKSEL_NED_HATASI: " + str(hata_ned)
+                olcum = (telem["ned"]["x"] + hata_ned["hata_n_m"], telem["ned"]["y"] + hata_ned["hata_e_m"])
                 son_olcum = olcum
-                if algi["kare_no"] != son_kare_no:
+                if yeni_kare or son_kestirim is None:
                     ok, kestirim = t.kestirici_guncelle(kestirici, olcum[0], olcum[1], algi["kare_zaman"], takip_ayar)
                     if not ok:
                         return False, "KESTIRICI_HATASI: " + str(kestirim)
                     son_kestirim = kestirim
-                    son_kare_no = algi["kare_no"]
                 tespit_sayisi += 1
                 if alcakta:
-                    alcak_toplam += hata["yatay_mesafe_m"]
+                    alcak_toplam += hata_ned["yatay_mesafe_m"]
                     alcak_adet += 1
-                    alcak_maks = max(alcak_maks, hata["yatay_mesafe_m"])
+                    alcak_maks = max(alcak_maks, hata_ned["yatay_mesafe_m"])
 
             olcum_zaman = algi["kare_zaman"] if algi["hazir"] else simdi
-            ok, dmr = d.durum_adimi_isle(dm, tespit_var, hata, olcum, son_kestirim, telem, simdi, inis_ayar,
-                                         takip_ayar, tarama_ayar, ucus_ayar, olcum_zaman)
+            ok, dmr = d.durum_adimi_isle(
+                dm, tespit_var, hata_px, olcum, son_kestirim, telem, simdi,
+                inis_ayar, takip_ayar, tarama_ayar, ucus_ayar, olcum_zaman, yeni_kare=yeni_kare,
+            )
             if not ok:
                 return False, "DURUM_HATASI: " + str(dmr)
             if dmr["gecis_mesaji"]:
@@ -1022,15 +962,18 @@ def gorev_dongusu(baglanti, kamera_durumu, takip_ayar, inis_ayar, kamera_ayar, g
                 tetik_verildi = True
                 tetik_bu_adim = True
                 print("[TETIK] Platform hareketi başlatıldı (" + dmr["durum"] + ", " + mesaj + ")")
-            vn, ve, vd = dmr["vn"], dmr["ve"], dmr["vd"]
+            ileri, sag, vd = dmr["ileri"], dmr["sag"], dmr["vd"]
 
             if algi["hazir"]:
                 hedef_hizi = "-" if (not tespit_var or son_kestirim is None) else str(round(son_kestirim["hedef_hiz_mps"], ondalik))
                 uyari_aktif = dmr["durum"] == "KAYIP_KURTARMA" or dmr["rtl_gerekli"]
+                px_metni = "-" if hata_px is None else str(round(hata_px["piksel_hatasi_px"], 1)) + " px"
+                m_metni = "-" if hata_ned is None else str(round(hata_ned["yatay_mesafe_m"], ondalik)) + " m"
                 hud = [
-                    "DURUM: " + dmr["durum"] + " | h=" + str(round(irtifa, ondalik)) + " m",
-                    "HATA: " + ("-" if hata is None else str(round(hata["yatay_mesafe_m"], ondalik)) + " m")
-                    + " | HEDEF HIZI: " + hedef_hizi + " m/s | UCGEN RED: " + str(ucgen_ret_sayisi),
+                    "DURUM: " + dmr["durum"] + " [" + takip_ayar["kontrolcu_tipi"] + "] | h=" + str(round(irtifa, ondalik)) + " m",
+                    "HATA: " + px_metni + " (" + m_metni + ") | KARE: "
+                    + str(dmr["merkez_sayaci"]) + "/" + str(takip_ayar["merkez_sabit_kare"])
+                    + " | HEDEF: " + hedef_hizi + " m/s",
                     dmr["neden"],
                 ]
                 if uyari_aktif:
@@ -1040,7 +983,7 @@ def gorev_dongusu(baglanti, kamera_durumu, takip_ayar, inis_ayar, kamera_ayar, g
                 if not ok:
                     print("[UYARI] " + mesaj)
 
-        ok, uygulanan = b.hiz_komutu_gonder(baglanti, vn, ve, vd, ucus_ayar)
+        ok, uygulanan = b.hiz_komutu_gonder(baglanti, ileri, sag, vd, ucus_ayar)
         if not ok:
             return False, "HIZ_KOMUTU_HATASI: " + str(uygulanan)
 
@@ -1052,8 +995,10 @@ def gorev_dongusu(baglanti, kamera_durumu, takip_ayar, inis_ayar, kamera_ayar, g
         if tetik_bu_adim:
             olay_parcalari.append("TETIK")
         olay = ";".join(olay_parcalari)
-        ok, satir = dongu_satiri_olustur(time.time(), simdi - gorev_t0, adim, dmr, telem, hata, son_kestirim,
-                                         tespit_var, uygulanan, ucgen_ret_sayisi, olay)
+        ok, satir = dongu_satiri_olustur(
+            time.time(), simdi - gorev_t0, adim, dmr, telem, hata_px, hata_ned, son_kestirim,
+            tespit_var, uygulanan, ucgen_ret_sayisi, olay,
+        )
         if not ok:
             return False, "KAYIT_SATIRI_OLUSTURULAMADI: " + str(satir)
         ok, mesaj = kayit_satir_yaz(kayit_durumu, satir, kayit_ayar)
@@ -1066,20 +1011,20 @@ def gorev_dongusu(baglanti, kamera_durumu, takip_ayar, inis_ayar, kamera_ayar, g
             return False, "RTL_GEREKLI(" + dmr["neden"] + ")"
 
         if adim % inis_ayar["ilerleme_log_aralik_adim"] == 0:
-            vn_u, ve_u, vd_u = uygulanan
+            ileri_u, sag_u, vd_u = uygulanan
             if dmr is not None:
-                yatay_metni = "-" if hata is None else str(round(hata["yatay_mesafe_m"], ondalik))
-                durum_metni = (dmr["durum"] + " h=" + str(round(telem["irtifa_m"], ondalik)) + " yatay=" + yatay_metni
-                               + " | " + dmr["neden"])
+                px_metni = "-" if hata_px is None else str(round(hata_px["piksel_hatasi_px"], 1)) + "px"
+                durum_metni = (dmr["durum"] + " h=" + str(round(telem["irtifa_m"], ondalik))
+                               + " hata=" + px_metni + " | " + dmr["neden"])
             else:
                 durum_metni = "TELEMETRI_YOK"
-            print("[ADIM " + str(adim) + "] " + durum_metni + " vn=" + str(round(vn_u, ondalik))
-                  + " ve=" + str(round(ve_u, ondalik)) + " vd=" + str(round(vd_u, ondalik)))
+            print("[ADIM " + str(adim) + "] " + durum_metni + " ileri=" + str(round(ileri_u, ondalik))
+                  + " sag=" + str(round(sag_u, ondalik)) + " vd=" + str(round(vd_u, ondalik)))
         adim += 1
 
         if dmr is not None and dmr["inis_hazir"]:
-            print("[INIS-ONAY] GORSEL DOGRULAMALI - KOR INIS DEGIL (yatay hata <= tolerans, irtifa bandında, "
-                  "drone hızı düşük; kesintisiz onay süresi doldu)")
+            print("[INIS-ONAY] GORSEL DOGRULAMALI - KOR INIS DEGIL (~1 m irtifa, merkezde "
+                  + str(takip_ayar["merkez_sabit_kare"]) + " sabit kare, drone hızı düşük; doğrudan LAND)")
             inis_hazir = True
             break
         hedef_zaman += adim_suresi
@@ -1098,7 +1043,7 @@ def gorev_dongusu(baglanti, kamera_durumu, takip_ayar, inis_ayar, kamera_ayar, g
     if ortalama_hz < ucus_ayar["min_hiz_komut_hz"]:
         return False, ("HIZ_KOMUT_HZ_YETERSIZ: ortalama=" + str(ortalama_hz) + " Hz < min="
                        + str(ucus_ayar["min_hiz_komut_hz"]) + " Hz")
-    
+
     if alcak_adet == 0:
         return False, "ALCAK_IRTIFA_METRIGI_YOK"
     return True, {"ortalama_hz": ortalama_hz, "gecmis": dm["gecmis"], "tespit_sayisi": tespit_sayisi,
@@ -1267,9 +1212,14 @@ def main():
                              help="hedef_hareket.py senaryosu (normal, kayip veya anlik_kacis)")
     ayristirici.add_argument("--harici-hedef", action="store_true",
                              help="hedef_hareket.py alt sürecini başlatma (ayrı terminalden elle çalıştırıldı)")
+    ayristirici.add_argument("--kontrolcu", choices=("PID", "P"), default=None,
+                             help="Kontrolcü tipi geçersiz kılma (varsayılan: KONTROLCU_TIPI sabiti)")
     argumanlar = ayristirici.parse_args()
 
     veri = ayarlari_getir()
+    if argumanlar.kontrolcu is not None:
+        veri["takip"]["kontrolcu_tipi"] = argumanlar.kontrolcu
+
     mav, ucus, kamera, goruntu, takip_ayar, inis_ayar, kayit_ayar, tarama_ayar, senkron_ayar = (
         veri["mavlink"], veri["ucus"], veri["kamera"], veri["goruntu"], veri["takip"], veri["inis_gorevi"],
         veri["gorev_kaydi"], veri["tarama"], veri["senkron"])
@@ -1298,16 +1248,24 @@ def main():
     if not ok:
         print("[HATA] " + mesaj)
         return False
-    if tarama_ayar["aktif"]:
-            print("[TARAMA-PLAN] " + str(tarama_ayar["alan_kuzey_m"]) + "x" + str(tarama_ayar["alan_dogu_m"])
-                  + " m | ortusme=" + str(int(tarama_ayar["ortusme_orani"] * 100)) + "%"
-                  + " | yer_genisligi=" + str(round(tarama_ayar["yer_genisligi_m"], _ONDALIK)) + " m"
-                  + " | serit_araligi=" + str(round(tarama_ayar["serit_araligi_m"], _ONDALIK)) + " m"
-                  + " | noktalar=" + str(tarama_ayar["noktalar_ned"]))
     ok, mesaj = senkron_ayar_dogrula(senkron_ayar)
     if not ok:
         print("[HATA] " + mesaj)
         return False
+
+    print("[KONTROLCU] tip=" + takip_ayar["kontrolcu_tipi"]
+          + " | PID_X=" + str(takip_ayar["pid_x"])
+          + " | PID_Y=" + str(takip_ayar["pid_y"])
+          + " | merkez=" + str(takip_ayar["merkez_tolerans_px"]) + " px / "
+          + str(takip_ayar["merkez_sabit_kare"]) + " kare")
+
+    if tarama_ayar["aktif"]:
+        print("[TARAMA-PLAN] " + str(tarama_ayar["alan_kuzey_m"]) + "x" + str(tarama_ayar["alan_dogu_m"])
+              + " m | ortusme=" + str(int(tarama_ayar["ortusme_orani"] * 100)) + "%"
+              + " | yer_genisligi=" + str(round(tarama_ayar["yer_genisligi_m"], _ONDALIK)) + " m"
+              + " | serit_araligi=" + str(round(tarama_ayar["serit_araligi_m"], _ONDALIK)) + " m"
+              + " | noktalar=" + str(tarama_ayar["noktalar_ned"]))
+
     hedef_ayar = {"senaryo": argumanlar.senaryo, "harici": argumanlar.harici_hedef,
                   "csv_yolu": veri["kayit"]["csv_dosyasi"]}
 
@@ -1318,4 +1276,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(int(not main()))
+    sys.exit(0 if main() else 1)
