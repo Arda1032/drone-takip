@@ -21,6 +21,8 @@ import goruntu as g
 import takip as t
 
 
+
+#Bazı testlerde değişmesi gereken ayarlar.
 # ==============================================================================
 # 0) SIK DEGISEN KONTROLCU VE SENARYO AYARLARI
 # ==============================================================================
@@ -31,9 +33,10 @@ PID_INTEGRAL_SINIRI = 0.5             # m/s
 PID_CIKIS_SINIRI = 1.8                # m/s
 MERKEZ_TOLERANS_PX = 40.0
 MERKEZ_SABIT_KARE = 10
-HEDEF_HIZ_MPS = 0.5                   # Normal senaryo platform hızı (0.0 -> sabit hedef)
+HEDEF_HIZ_MPS = 0.5                   # Normal senaryo platform hızı
 
 
+#Mavlink fonksiyonları, bağlantı kısmı.
 # ==============================================================================
 # 1) MODUL AYARLARI
 # ==============================================================================
@@ -52,6 +55,11 @@ MAVLINK_AYAR = {
     "mesaj_araliklari_us": {"LOCAL_POSITION_NED": 50000, "ATTITUDE": 50000},
 }
 
+
+#Uçuş modları, hız ve tolerans ayarları.
+# ==============================================================================
+# 2) UÇUŞ
+# ==============================================================================
 UCUS_AYAR = {
     "kalkis_modu": "GUIDED",
     "rtl_modu": "RTL",
@@ -69,6 +77,11 @@ UCUS_AYAR = {
     "rtl_deneme_sayisi": 3,
 }
 
+
+#Kamera boyut, yön ve FOV ayarları.
+# ==============================================================================
+# 3) KAMERA
+# ==============================================================================
 KAMERA_AYAR = {
     "topic": "/world/hareketli_inis/model/iris_with_gimbal/model/gimbal/link/pitch_link/sensor/camera/image",
     "genislik_px": 640,
@@ -85,6 +98,11 @@ KAMERA_AYAR = {
     "kamera_yaw_ofset_deg": 0.0,
 }
 
+
+#Kameranın görüntü işleme ve hedef tespit ayarları.
+# ==============================================================================
+# 4) GÖRÜNTÜ 
+# ==============================================================================
 GORUNTU_AYAR = {
     "hsv_alt_1": [0, 120, 70],
     "hsv_ust_1": [10, 255, 255],
@@ -108,6 +126,11 @@ GORUNTU_AYAR = {
     "canli_pencere_aktif": True,
 }
 
+
+#Tarama ve tarama noktalarının üretimi için ayarlar.
+# ==============================================================================
+# 5) TARAMA
+# ==============================================================================
 TARAMA_AYAR = {
     "aktif": True,
     "irtifa_m": 15.0,
@@ -123,6 +146,11 @@ TARAMA_AYAR = {
     "ortusme_orani": 0.30,
 }
 
+
+#Takip ve PID kontrol ayarları. (Pid listesi en yukarıdan alınır)
+# ==============================================================================
+# 6) TAKİP
+# ==============================================================================
 TAKIP_AYAR = {
     "kontrolcu_tipi": KONTROLCU_TIPI,
     "pid_x": list(PID_X),
@@ -155,6 +183,11 @@ TAKIP_AYAR = {
     "debug_son_alcak_dosyasi": "debug_tespit_son_alcak.png",
 }
 
+
+#İniş için ayarlar. (Takipten sonra iniş moduna geçiş ve iniş kontrolü)
+# ==============================================================================
+# 7) İNİŞ
+# =============================================================================
 INIS_AYAR = {
     "durma_hiz_esigi_mps": 0.1,
     "durma_konum_yaricap_m": 0.25,
@@ -181,6 +214,11 @@ INIS_AYAR = {
     "ilerleme_log_aralik_adim": 40,
 }
 
+
+#Platformun hareketi ve hedef senaryosu için ayarlar. (Hedef platformun hareketi ve iniş için senaryo)
+# ==============================================================================
+# 8) HEDEF PLATFORMU
+# ==============================================================================
 HEDEF_AYAR = {
     "dunya_adi": "hareketli_inis",
     "hedef_model_adi": "hedef_kare_platform",
@@ -210,6 +248,11 @@ HEDEF_AYAR = {
     "csv_flush_aralik_adim": 10,
 }
 
+
+#Kaçış senaryosu için ayarlar.
+# ==============================================================================
+# 9) TEST KAÇIŞ
+# ==============================================================================
 ANLIK_KACIS_AYAR = {
     "normal_hiz_mps": 0.5,
     "on_takip_sure_sn": 40.0,
@@ -218,6 +261,11 @@ ANLIK_KACIS_AYAR = {
     "sonrasi_sure_sn": 19.5,
 }
 
+
+#Senkronizasyon ve alt süreç tetikleme ayarları. (Hedef platformun hareketi ve iniş için senaryo)
+# ==============================================================================
+# 10) SENKRONLAR
+# ==============================================================================
 SENKRON_AYAR = {
     "tetik_dosyasi": "hedef_tetik.flag",
     "tetik_bekleme_timeout_sn": 90.0,
@@ -228,6 +276,8 @@ SENKRON_AYAR = {
     "alt_surec_log_dosyasi": "hedef_hareket.log",
 }
 
+
+#CSV kolonlarının ayarlanması.
 _ONDALIK = 3
 _GOREV_CSV_KOLONLAR = [
     "timestamp_epoch", "elapsed_sn", "adim", "durum", "irtifa_m",
@@ -240,12 +290,22 @@ _GOREV_CSV_KOLONLAR = [
     "ucgen_ret_sayisi", "olay",
 ]
 
+
+#_Gorev_CSV_KOLONLAR fonkdan kullanılacak kolonlar alınır ve dosya ismi verilerek csv dosyası oluşturmak için sabitler belirlenir.
+# ==============================================================================
+# 11) KAYIT
+# ==============================================================================
 GOREV_KAYDI_AYAR = {
     "csv_dosyasi": "gorev_kaydi.csv",
     "csv_flush_aralik_adim": 20,
     "csv_kolonlar": list(_GOREV_CSV_KOLONLAR),
 }
 
+
+#Analiz için sınırlar ve diğer ayarlar.
+# ==============================================================================
+# 12) ANALİZ
+# ==============================================================================
 ANALIZ_AYAR = {
     "son_durdu_uzatma_sn": 120.0,
     "maks_esleme_bosluk_sn": 5.0,
