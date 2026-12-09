@@ -1,0 +1,152 @@
+[BILGI] Senaryo=anlik_kacis Mod=ANLIK_KACIS hiz_mps=0.5 planlanan toplam süre=66.0 s
+[BILGI] 'python' yöntemi deneniyor: gz.transport13 + gz.msgs10
+[BILGI] Ön doğrulama başarılı (deneme 1) -> aktif yöntem: python
+[ADIM 0] t=0.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 20] t=1.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 40] t=2.002 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 60] t=3.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 80] t=4.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 100] t=5.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 120] t=6.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 140] t=7.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 160] t=8.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 180] t=9.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 200] t=10.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 220] t=11.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 240] t=12.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 260] t=13.001 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 280] t=14.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 300] t=15.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 320] t=16.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 340] t=17.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 360] t=18.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 380] t=19.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 400] t=20.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 420] t=21.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 440] t=22.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 460] t=23.001 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 480] t=24.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 500] t=25.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 520] t=26.001 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 540] t=27.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 560] t=28.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 580] t=29.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 600] t=30.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 620] t=31.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 640] t=32.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 660] t=33.002 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 680] t=34.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 700] t=35.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 720] t=36.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 740] t=37.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 760] t=38.001 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 780] t=39.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 800] t=40.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 820] t=41.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 840] t=42.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 860] t=43.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 880] t=44.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 900] t=45.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 920] t=46.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 940] t=47.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 960] t=48.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 980] t=49.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1000] t=50.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1020] t=51.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1040] t=52.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1060] t=53.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1080] t=54.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1100] t=55.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1120] t=56.001 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1140] t=57.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1160] t=58.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1180] t=59.001 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1200] t=60.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1220] t=61.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1240] t=62.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1260] t=63.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1280] t=64.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1300] t=65.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1320] t=66.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1340] t=67.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1360] t=68.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1380] t=69.0 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1400] t=70.001 s faz=BEKLIYOR x=5.0 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[TETIK] Tetik dosyası bulundu, platform hareketi başlıyor (t=70.45 s)
+[ADIM 1420] t=71.0 s faz=ON_TAKIP x=5.275 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1440] t=72.0 s faz=ON_TAKIP x=5.775 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1460] t=73.003 s faz=ON_TAKIP x=6.276 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1480] t=74.0 s faz=ON_TAKIP x=6.775 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1500] t=75.0 s faz=ON_TAKIP x=7.275 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1520] t=76.0 s faz=ON_TAKIP x=7.775 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1540] t=77.0 s faz=ON_TAKIP x=8.275 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1560] t=78.0 s faz=ON_TAKIP x=8.775 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1580] t=79.0 s faz=ON_TAKIP x=9.275 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1600] t=80.0 s faz=ON_TAKIP x=9.775 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1620] t=81.0 s faz=ON_TAKIP x=10.275 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1640] t=82.028 s faz=ON_TAKIP x=10.789 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1660] t=83.001 s faz=ON_TAKIP x=11.275 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1680] t=84.0 s faz=ON_TAKIP x=11.775 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1700] t=85.0 s faz=ON_TAKIP x=12.275 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1720] t=86.0 s faz=ON_TAKIP x=12.775 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1740] t=87.0 s faz=ON_TAKIP x=13.275 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1760] t=88.0 s faz=ON_TAKIP x=13.775 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1780] t=89.0 s faz=ON_TAKIP x=14.275 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1800] t=90.0 s faz=ON_TAKIP x=14.775 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1820] t=91.003 s faz=ON_TAKIP x=15.276 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1840] t=92.0 s faz=ON_TAKIP x=15.775 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1860] t=93.0 s faz=ON_TAKIP x=16.275 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1880] t=94.0 s faz=ON_TAKIP x=16.775 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1900] t=95.0 s faz=ON_TAKIP x=17.275 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1920] t=96.0 s faz=ON_TAKIP x=17.775 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1940] t=97.0 s faz=ON_TAKIP x=18.275 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1960] t=98.0 s faz=ON_TAKIP x=18.775 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 1980] t=99.0 s faz=ON_TAKIP x=19.275 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 2000] t=100.0 s faz=ON_TAKIP x=19.775 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 2020] t=101.0 s faz=ON_TAKIP x=20.275 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 2040] t=102.0 s faz=ON_TAKIP x=20.775 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 2060] t=103.0 s faz=ON_TAKIP x=21.275 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 2080] t=104.0 s faz=ON_TAKIP x=21.775 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 2100] t=105.0 s faz=ON_TAKIP x=22.275 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 2120] t=106.0 s faz=ON_TAKIP x=22.775 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 2140] t=107.0 s faz=ON_TAKIP x=23.275 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 2160] t=108.0 s faz=ON_TAKIP x=23.775 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 2180] t=109.001 s faz=ON_TAKIP x=24.276 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 2200] t=110.0 s faz=ON_TAKIP x=24.775 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 2220] t=111.0 s faz=ANLIK_KACIS x=26.65 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 2240] t=112.0 s faz=DEVAM x=29.525 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 2260] t=113.0 s faz=DEVAM x=30.025 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 2280] t=114.0 s faz=DEVAM x=30.525 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 2300] t=115.0 s faz=DEVAM x=31.025 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 2320] t=116.0 s faz=DEVAM x=31.525 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 2340] t=117.0 s faz=DEVAM x=32.025 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 2360] t=118.0 s faz=DEVAM x=32.525 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 2380] t=119.0 s faz=DEVAM x=33.025 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 2400] t=120.0 s faz=DEVAM x=33.525 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 2420] t=121.0 s faz=DEVAM x=34.025 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 2440] t=122.0 s faz=DEVAM x=34.525 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 2460] t=123.002 s faz=DEVAM x=35.026 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 2480] t=124.0 s faz=DEVAM x=35.525 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 2500] t=125.0 s faz=DEVAM x=36.025 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 2520] t=126.0 s faz=DEVAM x=36.525 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 2540] t=127.0 s faz=DEVAM x=37.025 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 2560] t=128.0 s faz=DEVAM x=37.525 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 2580] t=129.0 s faz=DEVAM x=38.025 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 2600] t=130.0 s faz=DEVAM x=38.525 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 2620] t=131.0 s faz=DEVAM x=39.025 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 2640] t=132.0 s faz=DURDU x=39.25 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 2660] t=133.001 s faz=DURDU x=39.25 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 2680] t=134.001 s faz=DURDU x=39.25 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 2700] t=135.0 s faz=DURDU x=39.25 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[ADIM 2720] t=136.0 s faz=DURDU x=39.25 y=-26.0 yaw=0.0 set_pose=ONAYLANDI
+[BILGI] CSV güvenle kapatıldı
+============================================================
+ÖZET (iletişim yöntemi: python)
+  Gönderilen adım sayısı : 2731
+  Başarısız set_pose     : 0
+  Geçen süre (sn)        : 136.501
+  Tetiklendi             : True
+  Frekans yeterli: ortalama=20.0 Hz, minimum=19.0 Hz (eşik 10.0 Hz)
+  CSV dosyası            : hedef_gercek.csv
+DOĞRULAMA SONUCU: BAŞARILI
+============================================================
