@@ -1,5 +1,3 @@
-
-https://github.com/user-attachments/assets/d5a58409-687a-42fb-89bd-4ae7397a50b0
 # Otonom Hareketli Platform Takibi ve İniş (Görev 6)
 
 Gazebo Harmonic ve ArduPilot SITL ortamında çalışan sistem; belirlenen alanı otonom tarayıp kırmızı kare platformu (kırmızı üçgen yanıltıcıyı reddederek) tespit ettikten sonra piksel tabanlı çift eksenli PID (PID_X / PID_Y) + 2D Alpha-Beta hedef hız kestiricisi (ileri besleme) ile MAV_FRAME_BODY_NED hız komutları üretir, kayıp durumunda ölü-hesap + yükselme ile hedefi yeniden yakalar ve platform durduğunda ~1 m irtifaya inip görsel merkezleme (MERKEZ_TOLERANS_PX = 40.0, MERKEZ_SABIT_KARE = 10) doğrulamasıyla inişi tamamlar.
