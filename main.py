@@ -8,8 +8,11 @@ Kullanım: python3 main.py [--senaryo normal|anlik_kacis] [--harici-hedef] [--ko
 import argparse
 import copy
 import csv
+import importlib
+import json
 import math
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -47,6 +50,7 @@ HEDEFLER = [
     {
         "ad": "kirmizi_kare",
         "etiket": "KIRMIZI KARE",
+        "sdf_model": "hedef_kare_platform",
         "kose_sayisi": 4,
         "hsv_araliklari": [
             ([0, 120, 70], [10, 255, 255]),
@@ -57,6 +61,7 @@ HEDEFLER = [
     {
         "ad": "mavi_kare",
         "etiket": "MAVI KARE",
+        "sdf_model": "mavi_kare_platform",
         "kose_sayisi": 4,
         "hsv_araliklari": [
             ([100, 120, 70], [135, 255, 255]),
@@ -64,6 +69,46 @@ HEDEFLER = [
         "cizim_renk_bgr": (255, 255, 0),
     },
 ]
+# Mavi kare hareketini aç/kapa ayarı:
+#   None  -> senaryoya göre otomatik (senaryo1/senaryo2: kapalı/sabit, senaryo3: açık/2. turda alana girer)
+#   True  -> mavi kare hareketini zorla AÇ
+#   False -> mavi kare hareketini zorla KAPAT (sabit kalır)
+MAVI_HAREKET_AKTIF = None
+MAVI_HAREKET_HIZ_MPS = 2.0            # Mavi kare alana girerken hız (m/s)
+# Çoklu hedef test senaryoları (--senaryo senaryo1 | senaryo2 | senaryo3).
+# Koordinatlar Gazebo ENU (x=Doğu, y=Kuzey, z=Yükseklik) cinsindendir; NED karşılığı: N=y, E=x.
+COKLU_SENARYOLAR = {
+    "senaryo1": {
+        "aciklama": "Varsayılan SDF konumları (iki hedef de WP1-WP2 aralığında görünür, mavi sabit)",
+        "mavi_hareket": False,
+        "baslangic_enu": {
+            "kirmizi_kare": (2.5, -22.5, 0.1),
+            "mavi_kare": (17.5, -22.5, 0.1),
+        },
+        "mavi_hedef_enu": None,
+        "mavi_tetik_tur": 2,
+    },
+    "senaryo2": {
+        "aciklama": "İlk Mavi Kare (WP2), ardından Kırmızı Kare (WP5) görünür ve sırayla inilir (mavi sabit)",
+        "mavi_hareket": False,
+        "baslangic_enu": {
+            "mavi_kare": (-16.0, -20.0, 0.1),
+            "kirmizi_kare": (14.0, 32.0, 0.1),
+        },
+        "mavi_hedef_enu": None,
+        "mavi_tetik_tur": 2,
+    },
+    "senaryo3": {
+        "aciklama": "1. turda sadece Kırmızı Kare (WP3) var; 2. turda Mavi Kare hareket ederek alana (WP2) girer",
+        "mavi_hareket": True,
+        "baslangic_enu": {
+            "kirmizi_kare": (-18.0, 5.0, 0.1),
+            "mavi_kare": (-50.0, -19.0, 0.1),
+        },
+        "mavi_hedef_enu": (-15.0, -19.0, 0.1),
+        "mavi_tetik_tur": 2,
+    },
+}
 
 
 #Mavlink fonksiyonları, bağlantı kısmı.
@@ -82,7 +127,12 @@ MAVLINK_AYAR = {
     "maks_kuyruk_temizleme_adimi": 2000,
     "maks_komut_kuyruk_temizleme_adimi": 5000,
     "maks_veri_yasi_sn": 2.5,
-    "mesaj_araliklari_us": {"LOCAL_POSITION_NED": 50000, "ATTITUDE": 50000},
+    "mesaj_araliklari_us": {
+        "LOCAL_POSITION_NED": 50000,
+        "ATTITUDE": 50000,
+        "EXTENDED_SYS_STATE": 200000,
+        "MOUNT_STATUS": 200000,
+    },
 }
 
 
@@ -173,7 +223,7 @@ TARAMA_AYAR = {
     "varis_tolerans_m": 1.5,
     "wp_bekleme_sn": 3.0,
     "maks_tur": 2,
-    "tespit_onay_adim": 3,
+    "tespit_onay_adim": 5,
     "tetik_wp_indeksi": 2,
     "guided_inis_irtifa_m": 0.32,
     "guided_inis_hizi_mps": 0.4,
@@ -349,6 +399,8 @@ ANALIZ_AYAR = {
     "son_durdu_uzatma_sn": 120.0,
     "maks_esleme_bosluk_sn": 5.0,
     "maks_inis_hatasi_m": 0.5,
+    "sdf_dosyasi": "hareketli_inis.sdf",
+    "coklu_hedef_kayit_dosyasi": "coklu_hedef_kaydi.json",
     "ozet_json_dosyasi": "gorev_ozet.json",
     "grafik_yorunge_dosyasi": "grafik_yorunge_2d.png",
     "grafik_hata_dosyasi": "grafik_hata_ve_irtifa.png",
@@ -508,6 +560,223 @@ def inis_satiri_yaz(kayit_durumu, kayit_ayar, inis_sonuc, adim, gorev_t0):
     return kayit_satir_yaz(kayit_durumu, satir, kayit_ayar)
 
 
+def _sdf_yolunu_bul(sdf_dosyasi):
+    if os.path.isfile(sdf_dosyasi):
+        return sdf_dosyasi
+    betik_ici = os.path.join(os.path.dirname(os.path.abspath(__file__)), sdf_dosyasi)
+    if os.path.isfile(betik_ici):
+        return betik_ici
+    return sdf_dosyasi
+
+
+def _gz_pose_baglanti_hazirla():
+    """Gazebo /world/.../set_pose servisi için Python (gz.transport) veya CLI bağlaması hazırlar."""
+    for transport_adi in ("gz.transport13", "gz.transport14", "gz.transport12"):
+        try:
+            t_mod = importlib.import_module(transport_adi)
+        except ImportError:
+            continue
+        for msgs_adi in ("gz.msgs10", "gz.msgs11", "gz.msgs9"):
+            try:
+                p_mod = importlib.import_module(msgs_adi + ".pose_pb2")
+                b_mod = importlib.import_module(msgs_adi + ".boolean_pb2")
+                return True, {
+                    "yontem": "python", "node": t_mod.Node(),
+                    "Pose": p_mod.Pose, "Boolean": b_mod.Boolean,
+                }
+            except Exception:
+                continue
+    gz_yol = shutil.which("gz")
+    if gz_yol is not None:
+        return True, {"yontem": "cli", "gz_yolu": gz_yol}
+    return False, "Gazebo set_pose için gz.transport veya gz CLI bulunamadı"
+
+
+def _gz_model_konumlandir(gz_bag, dunya_adi, model_adi, enu_x, enu_y, enu_z, timeout_ms=500):
+    servis = "/world/" + dunya_adi + "/set_pose"
+    son_hata = "denenmedi"
+    for deneme in range(3):
+        if gz_bag["yontem"] == "python":
+            istek = gz_bag["Pose"]()
+            istek.name = model_adi
+            istek.position.x = float(enu_x)
+            istek.position.y = float(enu_y)
+            istek.position.z = float(enu_z)
+            istek.orientation.w = 1.0
+            try:
+                ok, yanit = gz_bag["node"].request(
+                    servis, istek, gz_bag["Pose"], gz_bag["Boolean"], timeout_ms
+                )
+                if ok and yanit.data is True:
+                    return True, "ONAYLANDI"
+                son_hata = "REDDEDILDI_VEYA_TIMEOUT"
+            except Exception as hata:
+                son_hata = "ISTISNA: " + str(hata)
+        else:
+            istek_metni = (
+                'name: "' + model_adi + '" '
+                + "position: {x: " + repr(float(enu_x)) + " y: " + repr(float(enu_y)) + " z: " + repr(float(enu_z)) + "} "
+                + "orientation: {x: 0.0 y: 0.0 z: 0.0 w: 1.0}"
+            )
+            komut = [
+                gz_bag["gz_yolu"], "service", "-s", servis,
+                "--reqtype", "gz.msgs.Pose", "--reptype", "gz.msgs.Boolean",
+                "--timeout", str(timeout_ms), "--req", istek_metni,
+            ]
+            try:
+                sonuc = subprocess.run(komut, capture_output=True, text=True, timeout=5.0)
+                if "data: true" in (sonuc.stdout + " " + sonuc.stderr).lower():
+                    return True, "ONAYLANDI"
+                son_hata = (sonuc.stdout + " " + sonuc.stderr).strip()
+            except Exception as hata:
+                son_hata = "CLI_ISTISNA: " + str(hata)
+        if deneme < 2:
+            time.sleep(0.3)
+    return False, "SET_POSE_HATASI(" + model_adi + "): " + str(son_hata)
+
+
+def coklu_senaryo_konumlari_uygula(gz_bag, dunya_adi, hedefler, konum_haritasi_enu, aktif_merkezler_ned):
+    """Senaryonun hedef ENU konumlarını Gazebo set_pose ile uygular ve aktif NED merkezlerini günceller."""
+    model_harita = {h["ad"]: h.get("sdf_model") for h in hedefler}
+    for hedef_ad, (ex, ey, ez) in konum_haritasi_enu.items():
+        model_adi = model_harita.get(hedef_ad)
+        if not model_adi:
+            continue
+        ok, mesaj = _gz_model_konumlandir(gz_bag, dunya_adi, model_adi, ex, ey, ez)
+        if not ok:
+            return False, mesaj
+        # Gazebo ENU (x=Doğu, y=Kuzey) -> ArduPilot NED (n=y, e=x)
+        aktif_merkezler_ned[hedef_ad] = {"n": float(ey), "e": float(ex)}
+    return True, "KONUMLAR_UYGULANDI"
+
+
+def mavi_hareket_durumu_olustur(aktif, baslangic_enu, hedef_enu, tetik_tur, hiz_mps, model_adi):
+    """Mavi karenin düz çizgi boyunca alana girip durmasını yöneten hafif durum sözlüğü."""
+    return {
+        "aktif": bool(aktif and baslangic_enu is not None and hedef_enu is not None and model_adi),
+        "model_adi": model_adi,
+        "mevcut_enu": None if baslangic_enu is None else list(baslangic_enu),
+        "hedef_enu": None if hedef_enu is None else list(hedef_enu),
+        "tetik_tur": int(tetik_tur),
+        "hiz_mps": float(hiz_mps),
+        "basladi": False,
+        "bitti": False,
+        "son_t": None,
+        "son_gonderim_t": None,
+    }
+
+
+def mavi_hareket_adimi(mh, tur, simdi, gz_bag, dunya_adi, aktif_merkezler_ned, gonderim_aralik_sn=0.1):
+    """Mavi hareket açıksa ve tetik turuna gelindiyse mavi kareyi hedef ENU'ya doğru akıcı biçimde taşır."""
+    if not mh or not mh["aktif"] or mh["bitti"]:
+        return True, ""
+    if tur < mh["tetik_tur"]:
+        return True, ""
+
+    olay = ""
+    if not mh["basladi"]:
+        mh["basladi"] = True
+        mh["son_t"] = simdi
+        mh["son_gonderim_t"] = simdi - gonderim_aralik_sn
+        olay = (
+            "MAVI_HAREKET_BASLADI(" + str(tuple(round(v, 2) for v in mh["mevcut_enu"]))
+            + " -> " + str(tuple(round(v, 2) for v in mh["hedef_enu"]))
+            + ", hiz=" + str(mh["hiz_mps"]) + " m/s)"
+        )
+
+    dt = max(0.0, min(simdi - mh["son_t"], 0.5))
+    mh["son_t"] = simdi
+
+    mx, my, mz = mh["mevcut_enu"]
+    hx, hy, hz = mh["hedef_enu"]
+    dx = hx - mx
+    dy = hy - my
+    kalan = math.hypot(dx, dy)
+    adim = mh["hiz_mps"] * dt
+
+    if kalan <= adim or kalan <= 0.05:
+        mx, my, mz = hx, hy, hz
+        mh["mevcut_enu"] = [mx, my, mz]
+        mh["bitti"] = True
+        ok, mesaj = _gz_model_konumlandir(gz_bag, dunya_adi, mh["model_adi"], mx, my, mz)
+        if not ok:
+            return False, mesaj
+        aktif_merkezler_ned["mavi_kare"] = {"n": float(my), "e": float(mx)}
+        olay = "MAVI_HAREKET_TAMAMLANDI_DURDU(ENU=(" + str(round(mx, 2)) + ", " + str(round(my, 2)) + "))"
+        return True, olay
+
+    if adim > 0.0:
+        mx += (dx / kalan) * adim
+        my += (dy / kalan) * adim
+        mh["mevcut_enu"] = [mx, my, mz]
+        aktif_merkezler_ned["mavi_kare"] = {"n": float(my), "e": float(mx)}
+
+    if simdi - mh["son_gonderim_t"] >= gonderim_aralik_sn:
+        mh["son_gonderim_t"] = simdi
+        ok, mesaj = _gz_model_konumlandir(gz_bag, dunya_adi, mh["model_adi"], mx, my, mz)
+        if not ok:
+            return False, mesaj
+    return True, olay
+
+
+def coklu_hedef_kaydi_yaz(kayit_yolu, gorev_sonucu, sonuc, tarama_ayar, analiz_ayar,
+                          senaryo_adi="senaryo1", aktif_merkezler_ned=None):
+    """Çoklu hedef görevinin her hedefi için tur, WP, kilit->iniş süresi ve iniş konumunu JSON'a yazar."""
+    sdf_dosyasi = analiz_ayar.get("sdf_dosyasi", "hareketli_inis.sdf")
+    ok_sdf, sdf_modeller = d.sdf_model_merkezleri_oku(_sdf_yolunu_bul(sdf_dosyasi))
+    if not ok_sdf:
+        sdf_modeller = {}
+    aktif_harita = aktif_merkezler_ned if isinstance(aktif_merkezler_ned, dict) else {}
+
+    hedef_raporlari = sonuc.get("hedef_raporlari", {})
+    hedef_kayitlari = []
+    for h in tarama_ayar.get("hedefler", []):
+        ad = h["ad"]
+        etiket = h.get("etiket", ad.upper())
+        sdf_model = h.get("sdf_model")
+        rapor = hedef_raporlari.get(ad, {})
+        inildi = bool(rapor.get("inildi"))
+        inis_ned = rapor.get("inis_ned") if inildi else None
+        gercek_merkez = aktif_harita.get(ad)
+        if gercek_merkez is None and sdf_model and sdf_model in sdf_modeller:
+            gercek_merkez = {"n": sdf_modeller[sdf_model]["n"], "e": sdf_modeller[sdf_model]["e"]}
+        inis_hatasi_m = None
+        if inildi and isinstance(inis_ned, dict) and isinstance(gercek_merkez, dict):
+            inis_hatasi_m = round(
+                math.hypot(inis_ned["n"] - gercek_merkez["n"], inis_ned["e"] - gercek_merkez["e"]),
+                _ONDALIK,
+            )
+        hedef_kayitlari.append({
+            "ad": ad,
+            "etiket": etiket,
+            "sdf_model": sdf_model,
+            "inildi": inildi,
+            "tur": rapor.get("tur") if inildi else None,
+            "wp_no": rapor.get("wp_no") if inildi else None,
+            "kilit_inis_sure_sn": rapor.get("kilit_inis_sure_sn") if inildi else None,
+            "inis_ned": inis_ned,
+            "gercek_merkez_ned": gercek_merkez,
+            "sdf_merkez_ned": gercek_merkez,
+            "inis_hatasi_m": inis_hatasi_m,
+            "landed_state_adi": rapor.get("landed_state_adi") if inildi else None,
+        })
+
+    veri_json = {
+        "senaryo": senaryo_adi,
+        "gorev_sonucu": gorev_sonucu,
+        "sdf_dosyasi": sdf_dosyasi,
+        "maks_tur": sonuc.get("maks_tur", tarama_ayar.get("maks_tur", 2)),
+        "toplam_wp": sonuc.get("toplam_wp", len(tarama_ayar.get("noktalar_ned", []))),
+        "hedefler": hedef_kayitlari,
+    }
+    try:
+        with open(kayit_yolu, "w", encoding="utf-8") as dosya:
+            json.dump(veri_json, dosya, ensure_ascii=False, indent=2)
+    except OSError as hata:
+        return False, "COKLU_KAYIT_YAZILAMADI: " + str(hata)
+    return True, "YAZILDI(" + kayit_yolu + ")"
+
+
 def dosya_sil(yol):
     try:
         if os.path.exists(yol):
@@ -617,6 +886,25 @@ def pencere_kapat(pencere, goruntu_ayar):
     if not hasattr(g, "canli_pencere_kapat"):
         return True, "PENCERE_KAPATMA_FONKSIYONU_YOK"
     return g.canli_pencere_kapat(goruntu_ayar)
+
+
+def canli_ekran_callback_olustur(kamera_durumu, pencere, kamera_ayar, goruntu_ayar):
+    """Kalkış, iniş, gimbal ve RTL sırasında canlı kamera penceresini akıcı tutan geri çağrı üretir."""
+    bos_tespit = {"hedefler": {}, "reddedilenler": []}
+
+    def yenile(etiket, bilgi=""):
+        if kamera_durumu is None or pencere is None or not pencere.get("aktif"):
+            return
+        with kamera_durumu["kilit"]:
+            kare = None if kamera_durumu.get("kare") is None else kamera_durumu["kare"].copy()
+        if kare is None:
+            return
+        hud = ["DURUM: " + str(etiket)]
+        if bilgi:
+            hud.append(str(bilgi))
+        pencere_goster(pencere, kare, bos_tespit, kamera_ayar, goruntu_ayar, hud, False)
+
+    return yenile
 
 
 def disarm_mesafeleri(son_ned, son_olcum, cipa):
@@ -891,7 +1179,8 @@ def gorev_dongusu(baglanti, kamera_durumu, takip_ayar, inis_ayar, kamera_ayar, g
 
 
 def coklu_tarama_dongusu(baglanti, kamera_durumu, takip_ayar, inis_ayar, kamera_ayar, goruntu_ayar, ucus_ayar, mav_ayar,
-                         kayit_durumu, kayit_ayar, gorev_t0, tarama_ayar, pencere):
+                         kayit_durumu, kayit_ayar, gorev_t0, tarama_ayar, pencere, senaryo_ctx=None,
+                         ekran_guncelle=None):
     """
     Çoklu hedef otonom tarama ve iniş döngüsü:
     - HEDEFLER dizisindeki her hedefi 2 turluk ROTA üzerinde arar (her WP'de 3 sn bekleme).
@@ -944,6 +1233,7 @@ def coklu_tarama_dongusu(baglanti, kamera_durumu, takip_ayar, inis_ayar, kamera_
                 return False, "TELEMETRI_KAYBI(" + str(telem) + ")"
             telem = None
             ileri, sag, vd = 0.0, 0.0, 0.0
+            b._ekran_tazele(ekran_guncelle, "TELEMETRI_BEKLENIYOR", "")
         else:
             telem_kayip_baslangic = None
             telem["yaw_rad"] = telem["attitude"]["yaw"]
@@ -987,20 +1277,81 @@ def coklu_tarama_dongusu(baglanti, kamera_durumu, takip_ayar, inis_ayar, kamera_
             for ev in dmr["olaylar"]:
                 etiket_on = "[DURUM] " if " -> " in ev else "[TARAMA] "
                 print(etiket_on + ev)
+            if isinstance(senaryo_ctx, dict) and senaryo_ctx.get("mavi_hareket") is not None:
+                ok_mh, mh_olay = mavi_hareket_adimi(
+                    senaryo_ctx["mavi_hareket"], dmr["tur"], simdi,
+                    senaryo_ctx["gz_bag"], senaryo_ctx["dunya_adi"], senaryo_ctx["aktif_merkezler_ned"],
+                )
+                if not ok_mh:
+                    return False, "MAVI_HAREKET_HATASI: " + str(mh_olay)
+                if mh_olay:
+                    print("[MAVI-HAREKET] " + mh_olay)
             ileri, sag, vd = dmr["ileri"], dmr["sag"], dmr["vd"]
+
+            if dmr["ara_inis_hazir"]:
+                aktif_ad = dmr["aktif_hedef"]
+                print("[ARA-INIS] Hedef (" + str(aktif_ad) + ") üzerinde LAND başlatılıyor (landed_state doğrulamalı)...")
+                ok_ai, ai_sonuc = d.platforma_in_ve_dogrula(
+                    baglanti, inis_ayar, ucus_ayar, mav_ayar, ekran_guncelle=ekran_guncelle,
+                )
+                if not ok_ai:
+                    print("[ARA-INIS] False | " + str(ai_sonuc))
+                    return False, "ARA_INIS_HATASI(" + str(aktif_ad) + "): " + str(ai_sonuc)
+                inis_bitti_t = time.monotonic()
+                ok_rk, rapor = d.coklu_hedef_inis_kaydet(cg, aktif_ad, ai_sonuc, inis_bitti_t)
+                sure_str = "-" if (not ok_rk or rapor.get("kilit_inis_sure_sn") is None) else str(rapor["kilit_inis_sure_sn"]) + " sn"
+                print(
+                    "[ARA-INIS] True | LANDED_STATE=" + str(ai_sonuc.get("landed_state_adi"))
+                    + " | armed=" + str(ai_sonuc.get("armed"))
+                    + " | irtifa=" + str(round(ai_sonuc["son_irtifa_m"], ondalik))
+                    + " m | kilit->inis=" + sure_str
+                )
+                b.ekranli_bekle(1.0, ekran_guncelle, "ARA_INIS_TAMAM", "hedef=" + str(aktif_ad) + " | yeniden kalkis hazirlaniyor")
+                print("[ARA-KALKIS] Tekrar GUIDED + ARM + " + str(tarama_ayar["irtifa_m"]) + " m kalkış başlatılıyor...")
+                ok_ak, ak_mesaj = b.kalkis_yap(
+                    baglanti, tarama_ayar["irtifa_m"], ucus_ayar, mav_ayar, ekran_guncelle=ekran_guncelle,
+                )
+                print("[ARA-KALKIS] " + str(ok_ak) + " | " + str(ak_mesaj))
+                if not ok_ak:
+                    return False, "ARA_KALKIS_HATASI(" + str(aktif_ad) + "): " + str(ak_mesaj)
+                ok_ag, ag_mesaj = b.gimbal_egim_ayarla_ve_dogrula(
+                    baglanti, takip_ayar["gimbal_pitch_deg"], mav_ayar,
+                    yerlesme_sn=takip_ayar["gimbal_yerlesme_suresi_sn"],
+                    ekran_guncelle=ekran_guncelle,
+                )
+                print("[ARA-GIMBAL] " + str(ok_ag) + " | " + str(ag_mesaj))
+                if not ok_ag:
+                    return False, "ARA_GIMBAL_HATASI(" + str(aktif_ad) + "): " + str(ag_mesaj)
+                ok_tm, tm_olaylar = d.coklu_ara_inis_tamamla(cg, time.monotonic())
+                if not ok_tm:
+                    return False, "ARA_INIS_TAMAMLAMA_HATASI: " + str(tm_olaylar)
+                for ev in tm_olaylar:
+                    etiket_on = "[DURUM] " if " -> " in ev else "[TARAMA] "
+                    print(etiket_on + ev)
+                onceki = time.monotonic()
+                hedef_zaman = onceki
+                continue
 
             if dmr["durum"] == "GUIDED_KALKIS":
                 if kalkis_baslangic is None:
                     kalkis_baslangic = simdi
                 if telem.get("armed") is False or (simdi - kalkis_baslangic >= 3.0 and irtifa < 0.6):
                     print("[KALKIS-YEDEK] GUIDED tırmanış yerden ayrılmadı, NAV_TAKEOFF başlatılıyor...")
-                    ok_yk, yk_mesaj = b.kalkis_yap(baglanti, tarama_ayar["irtifa_m"], ucus_ayar, mav_ayar)
+                    ok_yk, yk_mesaj = b.kalkis_yap(
+                        baglanti, tarama_ayar["irtifa_m"], ucus_ayar, mav_ayar, ekran_guncelle=ekran_guncelle,
+                    )
                     print("[KALKIS-YEDEK] " + str(ok_yk) + " | " + str(yk_mesaj))
                     if not ok_yk:
                         return False, "YEDEK_KALKIS_HATASI: " + str(yk_mesaj)
-                    b.gimbal_egim_ayarla(baglanti, takip_ayar["gimbal_pitch_deg"], mav_ayar)
+                    ok_yg, yg_mesaj = b.gimbal_egim_ayarla_ve_dogrula(
+                        baglanti, takip_ayar["gimbal_pitch_deg"], mav_ayar,
+                        yerlesme_sn=takip_ayar["gimbal_yerlesme_suresi_sn"],
+                        ekran_guncelle=ekran_guncelle,
+                    )
+                    print("[GIMBAL-YEDEK] " + str(ok_yg) + " | " + str(yg_mesaj))
                     kalkis_baslangic = None
-                    hedef_zaman = time.monotonic()
+                    onceki = time.monotonic()
+                    hedef_zaman = onceki
                     ileri, sag, vd = 0.0, 0.0, 0.0
             else:
                 kalkis_baslangic = None
@@ -1078,7 +1429,9 @@ def coklu_tarama_dongusu(baglanti, kamera_durumu, takip_ayar, inis_ayar, kamera_
         "hedefler": list(cg["hedefler"]),
         "hedef_etiketleri": dict(cg["hedef_etiketleri"]),
         "tamamlanan": list(cg["tamamlanan"]),
+        "son_aktif_hedef": cg["aktif_hedef"],
         "hedef_konumlari_ned": dict(cg["hedef_konumlari_ned"]),
+        "hedef_raporlari": copy.deepcopy(cg["hedef_raporlari"]),
         "son_hedef_ned": (cg["son_hedef_n"], cg["son_hedef_e"]) if cg["son_hedef_n"] is not None else None,
         "gecmis": list(cg["gecmis"]),
         "tur": cg["tur"],
@@ -1093,26 +1446,31 @@ def coklu_tarama_dongusu(baglanti, kamera_durumu, takip_ayar, inis_ayar, kamera_
 
 
 def gorev_adimlari(baglanti, kamera_durumu, mav, ucus, kamera, goruntu, takip_ayar, inis_ayar, kayit_ayar,
-                   kayit_durumu, tarama_ayar, tetik_yolu, pencere, durum):
+                   kayit_durumu, tarama_ayar, tetik_yolu, pencere, durum, analiz_ayar=None, senaryo_ctx=None,
+                   ekran_guncelle=None):
     durum["ucus_basladi"] = True
     gorev_t0 = time.monotonic()
 
     kalkis_irtifa = tarama_ayar["irtifa_m"] if tarama_ayar.get("coklu_hedef_modu") else takip_ayar["baslangic_irtifasi_m"]
-    ok, mesaj = b.kalkis_yap(baglanti, kalkis_irtifa, ucus, mav)
+    ok, mesaj = b.kalkis_yap(baglanti, kalkis_irtifa, ucus, mav, ekran_guncelle=ekran_guncelle)
     print("[KALKIS] " + str(ok) + " | " + str(mesaj))
     if not ok:
         return "BAŞARISIZ"
 
-    ok, mesaj = b.gimbal_egim_ayarla(baglanti, takip_ayar["gimbal_pitch_deg"], mav)
+    ok, mesaj = b.gimbal_egim_ayarla_ve_dogrula(
+        baglanti, takip_ayar["gimbal_pitch_deg"], mav,
+        yerlesme_sn=takip_ayar["gimbal_yerlesme_suresi_sn"],
+        ekran_guncelle=ekran_guncelle,
+    )
     print("[GIMBAL] " + str(ok) + " | " + str(mesaj))
     if not ok:
         return "BAŞARISIZ"
-    time.sleep(takip_ayar["gimbal_yerlesme_suresi_sn"])
 
     if tarama_ayar.get("coklu_hedef_modu"):
         ok, sonuc = coklu_tarama_dongusu(
             baglanti, kamera_durumu, takip_ayar, inis_ayar, kamera, goruntu, ucus, mav,
-            kayit_durumu, kayit_ayar, gorev_t0, tarama_ayar, pencere,
+            kayit_durumu, kayit_ayar, gorev_t0, tarama_ayar, pencere, senaryo_ctx=senaryo_ctx,
+            ekran_guncelle=ekran_guncelle,
         )
         if not ok:
             print("[GOREV] False | " + str(sonuc))
@@ -1140,11 +1498,33 @@ def gorev_adimlari(baglanti, kamera_durumu, mav, ucus, kamera, goruntu, takip_ay
 
         if sonuc["son_inis_hazir"]:
             print("[INIS-ONAY] Son hedef üzerinde görsel doğrulamalı LAND başlatılıyor (RTL yok)")
-            ok_inis, inis_sonuc = d.platforma_in_ve_dogrula(baglanti, inis_ayar, ucus, mav)
+            ok_inis, inis_sonuc = d.platforma_in_ve_dogrula(
+                baglanti, inis_ayar, ucus, mav, ekran_guncelle=ekran_guncelle,
+            )
             if not ok_inis:
                 print("[INIS] False | " + str(inis_sonuc))
                 return "BAŞARISIZ"
-            print("[INIS] True | SON HEDEFTE DISARM + IRTIFA DOGRULANDI")
+            son_inis_t = time.monotonic()
+            son_ad = sonuc.get("son_aktif_hedef")
+            if son_ad is not None:
+                rapor = sonuc["hedef_raporlari"].get(son_ad)
+                if rapor is None:
+                    rapor = {"ad": son_ad, "tur": sonuc["tur"], "wp_no": sonuc["wp_no"], "kilit_t": son_inis_t}
+                    sonuc["hedef_raporlari"][son_ad] = rapor
+                rapor["inildi"] = True
+                rapor["inis_t"] = son_inis_t
+                kilit_t = rapor.get("kilit_t")
+                rapor["kilit_inis_sure_sn"] = None if kilit_t is None else round(max(0.0, son_inis_t - kilit_t), ondalik)
+                rapor["inis_ned"] = {
+                    "n": inis_sonuc["son_ned"]["x"],
+                    "e": inis_sonuc["son_ned"]["y"],
+                    "irtifa_m": inis_sonuc["son_irtifa_m"],
+                }
+                rapor["landed_state_adi"] = inis_sonuc.get("landed_state_adi")
+            print(
+                "[INIS] True | SON HEDEFTE LANDED_STATE=" + str(inis_sonuc.get("landed_state_adi"))
+                + " + DISARM + IRTIFA DOGRULANDI"
+            )
             if sonuc["son_hedef_ned"] is not None:
                 ok_m, mesafe = disarm_mesafeleri(inis_sonuc["son_ned"], sonuc["son_hedef_ned"], (None, None))
                 if ok_m and mesafe["olcum_mesafe_m"] is not None:
@@ -1159,9 +1539,28 @@ def gorev_adimlari(baglanti, kamera_durumu, mav, ucus, kamera, goruntu, takip_ay
             print("[KAYIT-INIS] " + str(ok_k) + " | " + k_mesaj)
             if not ok_k:
                 return "BAŞARISIZ"
+            if analiz_ayar is not None:
+                kayit_yolu = analiz_ayar.get("coklu_hedef_kayit_dosyasi", "coklu_hedef_kaydi.json")
+                s_adi = senaryo_ctx["senaryo_adi"] if isinstance(senaryo_ctx, dict) else "senaryo1"
+                aktif_m = senaryo_ctx["aktif_merkezler_ned"] if isinstance(senaryo_ctx, dict) else None
+                ok_ck, ck_mesaj = coklu_hedef_kaydi_yaz(
+                    kayit_yolu, "BAŞARILI", sonuc, tarama_ayar, analiz_ayar,
+                    senaryo_adi=s_adi, aktif_merkezler_ned=aktif_m,
+                )
+                print("[KAYIT-COKLU] " + str(ok_ck) + " | " + ck_mesaj)
             return "BAŞARILI"
 
-        rtl_ok, rtl_mesaj = b.guvenli_rtl(baglanti, ucus, mav)
+        if analiz_ayar is not None:
+            kayit_yolu = analiz_ayar.get("coklu_hedef_kayit_dosyasi", "coklu_hedef_kaydi.json")
+            s_adi = senaryo_ctx["senaryo_adi"] if isinstance(senaryo_ctx, dict) else "senaryo1"
+            aktif_m = senaryo_ctx["aktif_merkezler_ned"] if isinstance(senaryo_ctx, dict) else None
+            ok_ck, ck_mesaj = coklu_hedef_kaydi_yaz(
+                kayit_yolu, sonuc["gorev_sonucu"], sonuc, tarama_ayar, analiz_ayar,
+                senaryo_adi=s_adi, aktif_merkezler_ned=aktif_m,
+            )
+            print("[KAYIT-COKLU] " + str(ok_ck) + " | " + ck_mesaj)
+
+        rtl_ok, rtl_mesaj = b.guvenli_rtl(baglanti, ucus, mav, ekran_guncelle=ekran_guncelle)
         print("[RTL] " + str(rtl_ok) + " | " + str(rtl_mesaj))
         if not rtl_ok:
             return "BAŞARISIZ"
@@ -1191,7 +1590,7 @@ def gorev_adimlari(baglanti, kamera_durumu, mav, ucus, kamera, goruntu, takip_ay
     if not sonuc["debug_tamam"]:
         print("[UYARI] Debug görüntüleri eksik/kaydedilemedi (görev başarısını etkilemez)")
 
-    ok, sonuc = d.platforma_in_ve_dogrula(baglanti, inis_ayar, ucus, mav)
+    ok, sonuc = d.platforma_in_ve_dogrula(baglanti, inis_ayar, ucus, mav, ekran_guncelle=ekran_guncelle)
     if not ok:
         print("[INIS] False | " + str(sonuc))
         return "BAŞARISIZ"
@@ -1216,7 +1615,8 @@ def gorev_adimlari(baglanti, kamera_durumu, mav, ucus, kamera, goruntu, takip_ay
     return "BAŞARILI"
 
 
-def gorev_calistir(mav, ucus, kamera, goruntu, takip_ayar, inis_ayar, kayit_ayar, tarama_ayar, senkron_ayar, hedef_ayar):
+def gorev_calistir(mav, ucus, kamera, goruntu, takip_ayar, inis_ayar, kayit_ayar, tarama_ayar, senkron_ayar, hedef_ayar,
+                   analiz_ayar=None):
     kaynak = {"baglanti": None, "kamera": None, "kayit": None, "surec": None, "pencere": None}
     durum = {"ucus_basladi": False, "gorev_yere_indi": False}
     sonuc = "BAŞARISIZ"
@@ -1238,6 +1638,8 @@ def gorev_calistir(mav, ucus, kamera, goruntu, takip_ayar, inis_ayar, kayit_ayar
         ok, veri = pencere_baslat(goruntu)
         kaynak["pencere"] = veri
         print("[PENCERE] " + ("True" if veri["aktif"] else "KAPALI") + " | " + veri["neden"])
+        ekran_cb = canli_ekran_callback_olustur(kaynak["kamera"], kaynak["pencere"], kamera, goruntu)
+        ekran_cb("HAZIRLIK", "kamera ve pencere acildi")
 
         ok, veri = kayit_baslat(kayit_ayar)
         if not ok:
@@ -1246,8 +1648,51 @@ def gorev_calistir(mav, ucus, kamera, goruntu, takip_ayar, inis_ayar, kayit_ayar
         kaynak["kayit"] = veri
         print("[KAYIT] True | " + kayit_ayar["csv_dosyasi"] + " açıldı")
 
+        senaryo_ctx = None
         if tarama_ayar.get("coklu_hedef_modu"):
+            s_adi = hedef_ayar.get("senaryo")
+            if s_adi not in COKLU_SENARYOLAR:
+                s_adi = "senaryo1"
+            s_tanim = COKLU_SENARYOLAR[s_adi]
+            ok_gz, gz_bag = _gz_pose_baglanti_hazirla()
+            if not ok_gz:
+                print("[HATA] Çoklu hedef senaryosu için Gazebo set_pose başlatılamadı: " + str(gz_bag))
+                return "BAŞARISIZ"
+            aktif_merkezler_ned = {}
+            dunya_adi = hedef_ayar.get("dunya_adi", HEDEF_AYAR["dunya_adi"])
+            ok_k, k_mesaj = coklu_senaryo_konumlari_uygula(
+                gz_bag, dunya_adi, tarama_ayar.get("hedefler", []),
+                s_tanim["baslangic_enu"], aktif_merkezler_ned,
+            )
+            if not ok_k:
+                print("[HATA] Senaryo hedef konumları uygulanamadı (kalkış yapılmadı): " + str(k_mesaj))
+                return "BAŞARISIZ"
+            mavi_hareket_secim = hedef_ayar.get("mavi_hareket")
+            if mavi_hareket_secim is None:
+                mavi_hareket_secim = MAVI_HAREKET_AKTIF
+            if mavi_hareket_secim is None:
+                mavi_hareket_secim = bool(s_tanim.get("mavi_hareket", False))
+            mavi_model = next((h.get("sdf_model") for h in tarama_ayar.get("hedefler", []) if h["ad"] == "mavi_kare"), None)
+            mavi_baslangic = s_tanim["baslangic_enu"].get("mavi_kare")
+            mavi_hedef = s_tanim.get("mavi_hedef_enu")
+            if mavi_hareket_secim and mavi_hedef is None and mavi_baslangic is not None:
+                mavi_hedef = (mavi_baslangic[0] - 10.0, mavi_baslangic[1], mavi_baslangic[2])
+            mavi_hareket = mavi_hareket_durumu_olustur(
+                mavi_hareket_secim, mavi_baslangic, mavi_hedef,
+                s_tanim.get("mavi_tetik_tur", 2), MAVI_HAREKET_HIZ_MPS, mavi_model,
+            )
+            senaryo_ctx = {
+                "senaryo_adi": s_adi,
+                "gz_bag": gz_bag,
+                "dunya_adi": dunya_adi,
+                "mavi_hareket": mavi_hareket,
+                "aktif_merkezler_ned": aktif_merkezler_ned,
+            }
             hedef_adlari = ", ".join(h.get("etiket", h["ad"]) for h in tarama_ayar.get("hedefler", []))
+            print("[SENARYO] " + s_adi + " | " + s_tanim["aciklama"])
+            print("[SENARYO-KONUM] baslangic_enu=" + str(s_tanim["baslangic_enu"])
+                  + " | mavi_hareket=" + ("ACIK" if mavi_hareket["aktif"] else "KAPALI")
+                  + (" -> " + str(mavi_hedef) + " (tur " + str(mavi_hareket["tetik_tur"]) + ")" if mavi_hareket["aktif"] else ""))
             print("[HEDEF] Çoklu hedef iniş/tarama modu (" + str(len(tarama_ayar.get("hedefler", [])))
                   + " hedef: " + hedef_adlari + " | hedef_hareket.py başlatılmadı)")
         elif hedef_ayar["harici"]:
@@ -1266,7 +1711,8 @@ def gorev_calistir(mav, ucus, kamera, goruntu, takip_ayar, inis_ayar, kayit_ayar
 
         sonuc = gorev_adimlari(kaynak["baglanti"], kaynak["kamera"], mav, ucus, kamera, goruntu, takip_ayar, inis_ayar,
                                kayit_ayar, kaynak["kayit"], tarama_ayar, senkron_ayar["tetik_dosyasi"],
-                               kaynak["pencere"], durum)
+                               kaynak["pencere"], durum, analiz_ayar=analiz_ayar, senaryo_ctx=senaryo_ctx,
+                               ekran_guncelle=ekran_cb)
     except KeyboardInterrupt:
         print("[UYARI] Ctrl+C: güvenli RTL'ye geçiliyor")
         sonuc = "BAŞARISIZ"
@@ -1275,7 +1721,8 @@ def gorev_calistir(mav, ucus, kamera, goruntu, takip_ayar, inis_ayar, kayit_ayar
         sonuc = "BAŞARISIZ"
     finally:
         if kaynak["baglanti"] is not None and durum["ucus_basladi"] and not durum["gorev_yere_indi"]:
-            rtl_ok, rtl_mesaj = b.guvenli_rtl(kaynak["baglanti"], ucus, mav)
+            acil_ekran = canli_ekran_callback_olustur(kaynak["kamera"], kaynak["pencere"], kamera, goruntu)
+            rtl_ok, rtl_mesaj = b.guvenli_rtl(kaynak["baglanti"], ucus, mav, ekran_guncelle=acil_ekran)
             print("[ACIL RTL] " + str(rtl_ok) + " | " + str(rtl_mesaj))
             if not rtl_ok:
                 print("[KRITIK] Acil RTL doğrulanamadı! Manuel müdahale gerekebilir.")
@@ -1311,12 +1758,17 @@ def gorev_calistir(mav, ucus, kamera, goruntu, takip_ayar, inis_ayar, kayit_ayar
 
 def main():
     ayristirici = argparse.ArgumentParser(description="Tam otonom görev: tarama, takip, kayıp kurtarma ve platforma iniş")
-    ayristirici.add_argument("--senaryo", choices=("normal", "anlik_kacis"), default="normal",
-                             help="hedef_hareket.py senaryosu (normal veya anlik_kacis)")
+    ayristirici.add_argument("--senaryo", choices=("senaryo1", "senaryo2", "senaryo3", "normal", "anlik_kacis"), default=None,
+                             help="Çoklu hedef senaryosu (senaryo1|senaryo2|senaryo3) veya tek hedef (normal|anlik_kacis)")
     ayristirici.add_argument("--harici-hedef", action="store_true",
                              help="hedef_hareket.py alt sürecini başlatma (ayrı terminalden elle çalıştırıldı)")
     ayristirici.add_argument("--kontrolcu", choices=("PID", "P"), default=None,
                              help="Kontrolcü tipi geçersiz kılma (varsayılan: KONTROLCU_TIPI sabiti)")
+    mavi_grup = ayristirici.add_mutually_exclusive_group()
+    mavi_grup.add_argument("--mavi-hareket", action="store_true",
+                           help="Mavi kare hareketini aç (senaryo varsayılanını geçersiz kılar)")
+    mavi_grup.add_argument("--mavi-sabit", action="store_true",
+                           help="Mavi kareyi sabit tut (senaryo varsayılanını geçersiz kılar)")
     argumanlar = ayristirici.parse_args()
 
     veri = ayarlari_getir()
@@ -1365,11 +1817,20 @@ def main():
                   + str(round(mesafeler["donus_mesafe_m"], 2)) + " m (2. tur dönüşü)")
         print("  1 tur toplam : " + str(round(mesafeler["tur_toplam_m"], 2)) + " m")
 
-    hedef_ayar = {"senaryo": argumanlar.senaryo, "harici": argumanlar.harici_hedef,
-                  "csv_yolu": veri["hedef"]["csv_dosyasi"]}
+    secilen_senaryo = argumanlar.senaryo
+    if secilen_senaryo is None:
+        secilen_senaryo = "senaryo1" if tarama_ayar.get("coklu_hedef_modu") else "normal"
+    mavi_hareket_cli = True if argumanlar.mavi_hareket else (False if argumanlar.mavi_sabit else None)
+    hedef_ayar = {
+        "senaryo": secilen_senaryo,
+        "mavi_hareket": mavi_hareket_cli,
+        "harici": argumanlar.harici_hedef,
+        "csv_yolu": veri["hedef"]["csv_dosyasi"],
+        "dunya_adi": veri["hedef"]["dunya_adi"],
+    }
 
     sonuc = gorev_calistir(mav, ucus, kamera, goruntu, takip_ayar, inis_ayar, kayit_ayar, tarama_ayar,
-                           senkron_ayar, hedef_ayar)
+                           senkron_ayar, hedef_ayar, analiz_ayar=veri["analiz"])
     print("GÖREV SONUCU: " + str(sonuc))
     return sonuc in ("BAŞARILI", "KISMİ")
 

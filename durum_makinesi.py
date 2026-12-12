@@ -6,7 +6,9 @@ Tüm yatay komutlar MAV_FRAME_BODY_NED (ileri, sag) ekseninde üretilir.
 """
 
 import math
+import os
 import time
+import xml.etree.ElementTree as ET
 
 import baglanti as b
 import takip as t
@@ -88,6 +90,36 @@ def rota_mesafeleri_hesapla(noktalar_ned):
         "tur_toplam_m": round(toplam, _ONDALIK),
         "donus_mesafe_m": donus_m,
     }
+
+
+def sdf_model_merkezleri_oku(sdf_yolu):
+    """SDF dosyasındaki tüm <model> etiketlerinin <pose> değerlerini okuyup Gazebo ENU -> ArduPilot NED'e çevirir."""
+    if not isinstance(sdf_yolu, str) or not os.path.isfile(sdf_yolu):
+        return False, "SDF_BULUNAMADI: " + str(sdf_yolu)
+    try:
+        agac = ET.parse(sdf_yolu)
+        kok = agac.getroot()
+    except (ET.ParseError, OSError) as hata:
+        return False, "SDF_OKUNAMADI: " + str(hata)
+
+    modeller = {}
+    for model in kok.findall(".//model"):
+        ad = model.attrib.get("name")
+        pose_el = model.find("pose")
+        if not ad or pose_el is None or not pose_el.text:
+            continue
+        parcalar = pose_el.text.strip().split()
+        if len(parcalar) < 3:
+            continue
+        try:
+            enu_x = float(parcalar[0])
+            enu_y = float(parcalar[1])
+            enu_z = float(parcalar[2])
+        except ValueError:
+            continue
+        # Gazebo ENU (x=Doğu, y=Kuzey) -> ArduPilot NED (n=Kuzey, e=Doğu)
+        modeller[ad] = {"n": enu_y, "e": enu_x, "enu_x": enu_x, "enu_y": enu_y, "z": enu_z}
+    return True, modeller
 
 
 def hedefleri_dogrula(hedefler):
@@ -532,6 +564,10 @@ def coklu_gorev_olustur(tarama_ayar, takip_ayar, hedefler):
         "hedef_etiketleri": hedef_etiketleri,
         "tamamlanan": [],
         "hedef_konumlari_ned": {},
+        "hedef_raporlari": {},
+        "kayitli_hedefler": {},
+        "hedefe_git_ad": None,
+        "hedefe_git_varis_t": None,
         "tarama_sayaclari": {ad: 0 for ad in hedef_adlari},
         "aktif_hedef": None,
         "wp_indeks": 0,
@@ -625,7 +661,7 @@ def coklu_gorev_adimi(cg, telem, coklu_tespit, simdi, yeni_kare, tarama_ayar, ta
         "tamamlanan": list(cg["tamamlanan"]),
         "toplam_hedef": len(cg["hedefler"]),
         "ileri": 0.0, "sag": 0.0, "vd": 0.0,
-        "bitti": False, "son_inis_hazir": False, "rtl_gerekli": False,
+        "bitti": False, "ara_inis_hazir": False, "son_inis_hazir": False, "rtl_gerekli": False,
         "gorev_sonucu": cg["gorev_sonucu"],
         "merkez_sayaci": cg["merkez_sayaci"],
         "hata_px": None,
@@ -683,9 +719,35 @@ def coklu_gorev_adimi(cg, telem, coklu_tespit, simdi, yeni_kare, tarama_ayar, ta
                 else:
                     cg["donus_wp_indeks"] = cg["wp_indeks"]
                 cg["son_tespit_t"] = simdi
+                cg["hedef_raporlari"][secilen_ad] = {
+                    "ad": secilen_ad,
+                    "etiket": cg["hedef_etiketleri"].get(secilen_ad, secilen_ad),
+                    "tur": cg["tur"],
+                    "wp_no": cg["wp_indeks"] + 1,
+                    "kilit_t": simdi,
+                    "inildi": False,
+                    "inis_t": None,
+                    "kilit_inis_sure_sn": None,
+                    "inis_ned": None,
+                    "landed_state_adi": None,
+                }
                 if isinstance(konumlar_ned, dict) and konumlar_ned.get(secilen_ad) is not None:
                     cg["son_hedef_n"], cg["son_hedef_e"] = konumlar_ned[secilen_ad]
                     cg["hedef_konumlari_ned"][secilen_ad] = konumlar_ned[secilen_ad]
+                cg["kayitli_hedefler"].pop(secilen_ad, None)
+                # Aynı karede görünen diğer tamamlanmamış hedeflerin konumunu kaydet (iniş+kalkış sonrası direkt gidilecek)
+                for diger_ad in cg["hedefler"]:
+                    if diger_ad == secilen_ad or diger_ad in cg["tamamlanan"]:
+                        continue
+                    if _hedef_tespiti_al(coklu_tespit, diger_ad) is not None and isinstance(konumlar_ned, dict) and konumlar_ned.get(diger_ad) is not None:
+                        dn, de = konumlar_ned[diger_ad]
+                        cg["kayitli_hedefler"][diger_ad] = {
+                            "n": dn, "e": de, "tur": cg["tur"], "wp_no": cg["wp_indeks"] + 1,
+                        }
+                        olaylar.append(
+                            "DIGER_HEDEF_KONUM_KAYDEDILDI(" + diger_ad + ", NED=("
+                            + str(round(dn, 2)) + ", " + str(round(de, 2)) + "))"
+                        )
                 for ad in cg["hedefler"]:
                     cg["tarama_sayaclari"][ad] = 0
                 etiket = cg["hedef_etiketleri"].get(secilen_ad, secilen_ad)
@@ -696,7 +758,7 @@ def coklu_gorev_adimi(cg, telem, coklu_tespit, simdi, yeni_kare, tarama_ayar, ta
                 )
                 gecis = _coklu_gecis(
                     cg, "HEDEF_INIS", simdi,
-                    "HEDEF_BULUNDU(" + etiket + coklu_not + ", donus=WP" + str(cg["donus_wp_indeks"] + 1) + ")",
+                    "HEDEF_BULUNDU(" + etiket + coklu_not + ", " + str(onay_adim) + " kare ardisik, PID_SIFIRLANDI, donus=WP" + str(cg["donus_wp_indeks"] + 1) + ")",
                     olaylar,
                 )
                 sonuc["gecis_mesaji"] = gecis
@@ -814,6 +876,21 @@ def coklu_gorev_adimi(cg, telem, coklu_tespit, simdi, yeni_kare, tarama_ayar, ta
         if isinstance(konumlar_ned, dict) and konumlar_ned.get(ad) is not None:
             cg["son_hedef_n"], cg["son_hedef_e"] = konumlar_ned[ad]
             cg["hedef_konumlari_ned"][ad] = konumlar_ned[ad]
+        if irtifa >= 4.0 and isinstance(konumlar_ned, dict):
+            for diger_ad in cg["hedefler"]:
+                if diger_ad == ad or diger_ad in cg["tamamlanan"]:
+                    continue
+                if _hedef_tespiti_al(coklu_tespit, diger_ad) is not None and konumlar_ned.get(diger_ad) is not None:
+                    dn, de = konumlar_ned[diger_ad]
+                    yeni_kayit = diger_ad not in cg["kayitli_hedefler"]
+                    cg["kayitli_hedefler"][diger_ad] = {
+                        "n": dn, "e": de, "tur": cg["tur"], "wp_no": cg["wp_indeks"] + 1,
+                    }
+                    if yeni_kayit:
+                        olaylar.append(
+                            "DIGER_HEDEF_KONUM_KAYDEDILDI(" + diger_ad + ", NED=("
+                            + str(round(dn, 2)) + ", " + str(round(de, 2)) + "))"
+                        )
 
         hata_x_px = hd["u"] - kamera_ic["cx"]
         hata_y_px = hd["v"] - kamera_ic["cy"]
@@ -866,18 +943,16 @@ def coklu_gorev_adimi(cg, telem, coklu_tespit, simdi, yeni_kare, tarama_ayar, ta
                 sonuc["neden"] = "SON_INIS_ONAY(" + str(ad) + ") -> LAND"
                 return True, sonuc
 
-            cg["guided_inis_baslangic"] = simdi
-            cg["guided_bekleme_baslangic"] = None
             gecis = _coklu_gecis(
-                cg, "GUIDED_INIS", simdi,
-                "ARA_HEDEF_TEMAS_BASLA(" + str(ad) + ")",
+                cg, "ARA_INIS", simdi,
+                "ARA_HEDEF_LAND_ONAY(" + str(ad) + ")",
                 olaylar,
             )
             sonuc["gecis_mesaji"] = gecis
             sonuc["durum"] = cg["durum"]
-            sonuc["ileri"], sonuc["sag"] = 0.0, 0.0
-            sonuc["vd"] = tarama_ayar.get("guided_inis_hizi_mps", 0.4)
-            sonuc["neden"] = "GUIDED_INIS(" + str(ad) + ") BASLADI"
+            sonuc["ileri"], sonuc["sag"], sonuc["vd"] = 0.0, 0.0, 0.0
+            sonuc["ara_inis_hazir"] = True
+            sonuc["neden"] = "ARA_INIS_ONAY(" + str(ad) + ") -> LAND + LANDED_STATE"
             return True, sonuc
 
         etiket = "ALCALIYOR" if komut["alcaliyor"] else "ORTALIYOR"
@@ -1023,6 +1098,118 @@ def coklu_gorev_adimi(cg, telem, coklu_tespit, simdi, yeni_kare, tarama_ayar, ta
         sonuc["neden"] = "GUIDED_KALKIS h=" + str(round(irtifa, 2)) + "/" + str(round(hedef_h, 1)) + "m"
         return True, sonuc
 
+    if durum == "KAYITLI_HEDEFE_GIT":
+        hedef_ad = cg.get("hedefe_git_ad")
+        kayit = cg["kayitli_hedefler"].get(hedef_ad) if hedef_ad is not None else None
+        if hedef_ad is None or kayit is None or hedef_ad in cg["tamamlanan"]:
+            cg["hedefe_git_ad"] = None
+            cg["hedefe_git_varis_t"] = None
+            gecis = _coklu_gecis(
+                cg, "ROTA_DONUS", simdi,
+                "KAYITLI_HEDEF_YOK_ROTAYA_DON(WP" + str(cg["donus_wp_indeks"] + 1) + ")",
+                olaylar,
+            )
+            sonuc["gecis_mesaji"] = gecis
+            sonuc["durum"] = cg["durum"]
+            sonuc["neden"] = "ROTA_DONUS"
+            return True, sonuc
+
+        hd = _hedef_tespiti_al(coklu_tespit, hedef_ad)
+        if hd is not None:
+            if yeni_kare:
+                cg["tarama_sayaclari"][hedef_ad] += 1
+            if cg["tarama_sayaclari"][hedef_ad] >= onay_adim:
+                cg["kayitli_hedefler"].pop(hedef_ad, None)
+                cg["hedefe_git_ad"] = None
+                cg["hedefe_git_varis_t"] = None
+                cg["aktif_hedef"] = hedef_ad
+                cg["son_tespit_t"] = simdi
+                cg["hedef_raporlari"][hedef_ad] = {
+                    "ad": hedef_ad,
+                    "etiket": cg["hedef_etiketleri"].get(hedef_ad, hedef_ad),
+                    "tur": kayit.get("tur", cg["tur"]),
+                    "wp_no": kayit.get("wp_no", cg["wp_indeks"] + 1),
+                    "kilit_t": simdi,
+                    "inildi": False,
+                    "inis_t": None,
+                    "kilit_inis_sure_sn": None,
+                    "inis_ned": None,
+                    "landed_state_adi": None,
+                }
+                if isinstance(konumlar_ned, dict) and konumlar_ned.get(hedef_ad) is not None:
+                    cg["son_hedef_n"], cg["son_hedef_e"] = konumlar_ned[hedef_ad]
+                    cg["hedef_konumlari_ned"][hedef_ad] = konumlar_ned[hedef_ad]
+                else:
+                    cg["son_hedef_n"], cg["son_hedef_e"] = kayit["n"], kayit["e"]
+                for ad in cg["hedefler"]:
+                    cg["tarama_sayaclari"][ad] = 0
+                etiket = cg["hedef_etiketleri"].get(hedef_ad, hedef_ad)
+                gecis = _coklu_gecis(
+                    cg, "HEDEF_INIS", simdi,
+                    "KAYITLI_HEDEF_KILITLENDI(" + etiket + ", " + str(onay_adim) + " kare ardisik, PID_SIFIRLANDI)",
+                    olaylar,
+                )
+                sonuc["gecis_mesaji"] = gecis
+                sonuc["durum"] = cg["durum"]
+                sonuc["aktif_hedef"] = hedef_ad
+
+                hata_x_px = hd["u"] - kamera_ic["cx"]
+                hata_y_px = hd["v"] - kamera_ic["cy"]
+                sonuc["hata_px"] = {
+                    "hata_x_px": hata_x_px, "hata_y_px": hata_y_px,
+                    "piksel_hatasi_px": math.hypot(hata_x_px, hata_y_px),
+                }
+                kest_statik = {"hedef_vn": 0.0, "hedef_ve": 0.0, "ff_hazir": False}
+                ok, komut = t.takip_hizi_hesapla(
+                    hata_x_px, hata_y_px, kest_statik, telem, takip_ayar, cg["pid"], zaman_pid,
+                    hedef_irtifa_m=inis_ayar["son_yaklasma_irtifasi_m"],
+                    yeni_kare=bool(yeni_kare),
+                    alcalma_hizi_mps=takip_ayar["alcalma_hizi_mps"],
+                )
+                if not ok:
+                    return False, "TAKIP_HIZI_HATASI: " + str(komut)
+                ileri, sag = _hiz_sinirla(komut["ileri"], komut["sag"], ucus_ayar)
+                sonuc["ileri"], sonuc["sag"], sonuc["vd"] = ileri, sag, komut["vd"]
+                sonuc["pid"] = komut["pid"]
+                sonuc["neden"] = "HEDEF_INIS(" + hedef_ad + ") BASLADI"
+                return True, sonuc
+        else:
+            cg["tarama_sayaclari"][hedef_ad] = 0
+
+        ileri, sag, vd, mesafe = _noktaya_git_komutu(kayit["n"], kayit["e"], tarama_ayar["irtifa_m"], telem, tarama_ayar)
+        if mesafe <= tarama_ayar["varis_tolerans_m"]:
+            if cg["hedefe_git_varis_t"] is None:
+                cg["hedefe_git_varis_t"] = simdi
+            gecen = simdi - cg["hedefe_git_varis_t"]
+            if gecen >= bekleme_sn:
+                cg["kayitli_hedefler"].pop(hedef_ad, None)
+                cg["hedefe_git_ad"] = None
+                cg["hedefe_git_varis_t"] = None
+                gecis = _coklu_gecis(
+                    cg, "ROTA_DONUS", simdi,
+                    "KAYITLI_KONUMDA_GORUNMEDI(" + hedef_ad + ") -> WP" + str(cg["donus_wp_indeks"] + 1),
+                    olaylar,
+                )
+                sonuc["gecis_mesaji"] = gecis
+                sonuc["durum"] = cg["durum"]
+                sonuc["vd"] = vd
+                sonuc["neden"] = "ROTA_DONUS"
+                return True, sonuc
+            sonuc["vd"] = vd
+            sonuc["neden"] = (
+                "KAYITLI_HEDEFE_GIT(" + hedef_ad + ") ARANIYOR("
+                + str(round(gecen, 1)) + "/" + str(round(bekleme_sn, 1)) + " sn)"
+            )
+            return True, sonuc
+
+        cg["hedefe_git_varis_t"] = None
+        sonuc["ileri"], sonuc["sag"], sonuc["vd"] = ileri, sag, vd
+        sonuc["neden"] = (
+            "KAYITLI_HEDEFE_GIT(" + hedef_ad + ") NED=(" + str(round(kayit["n"], 1)) + ","
+            + str(round(kayit["e"], 1)) + ") mesafe=" + str(round(mesafe, 2)) + "m"
+        )
+        return True, sonuc
+
     if durum == "ROTA_DONUS":
         donus_idx = max(0, min(cg["donus_wp_indeks"], toplam_wp - 1))
         hedef_n, hedef_e = noktalar[donus_idx]
@@ -1045,6 +1232,12 @@ def coklu_gorev_adimi(cg, telem, coklu_tespit, simdi, yeni_kare, tarama_ayar, ta
         sonuc["neden"] = "ROTA_DONUS(WP " + str(donus_idx + 1) + "/" + str(toplam_wp) + ") mesafe=" + str(round(mesafe, 2)) + "m"
         return True, sonuc
 
+    if durum == "ARA_INIS":
+        sonuc["ara_inis_hazir"] = True
+        sonuc["ileri"], sonuc["sag"], sonuc["vd"] = 0.0, 0.0, 0.0
+        sonuc["neden"] = "ARA_INIS_HAZIR(" + str(cg["aktif_hedef"]) + ")"
+        return True, sonuc
+
     if durum == "SON_INIS":
         sonuc["bitti"] = True
         sonuc["son_inis_hazir"] = True
@@ -1061,6 +1254,88 @@ def coklu_gorev_adimi(cg, telem, coklu_tespit, simdi, yeni_kare, tarama_ayar, ta
         return True, sonuc
 
     return False, "COKLU_GOREV_BILINMEYEN_DURUM: " + str(durum)
+
+
+def coklu_hedef_inis_kaydet(cg, hedef_adi, inis_sonuc, simdi):
+    """Bir hedefe LAND + landed_state doğrulaması tamamlandığında iniş süresi ve konumunu kaydeder."""
+    rapor = cg["hedef_raporlari"].get(hedef_adi)
+    if rapor is None:
+        rapor = {
+            "ad": hedef_adi,
+            "etiket": cg["hedef_etiketleri"].get(hedef_adi, str(hedef_adi)),
+            "tur": cg["tur"],
+            "wp_no": cg["wp_indeks"] + 1,
+            "kilit_t": simdi,
+        }
+        cg["hedef_raporlari"][hedef_adi] = rapor
+    rapor["inildi"] = True
+    rapor["inis_t"] = simdi
+    kilit_t = rapor.get("kilit_t")
+    rapor["kilit_inis_sure_sn"] = None if kilit_t is None else round(max(0.0, simdi - kilit_t), _ONDALIK)
+    if isinstance(inis_sonuc, dict) and isinstance(inis_sonuc.get("son_ned"), dict):
+        rapor["inis_ned"] = {
+            "n": inis_sonuc["son_ned"]["x"],
+            "e": inis_sonuc["son_ned"]["y"],
+            "irtifa_m": inis_sonuc.get("son_irtifa_m"),
+        }
+        rapor["landed_state_adi"] = inis_sonuc.get("landed_state_adi")
+    return True, rapor
+
+
+def coklu_ara_inis_tamamla(cg, simdi, inis_sonuc=None):
+    """
+    Ara hedefe LAND + landed_state doğrulaması ve tekrar kalkış sonrası:
+    - inilen hedefi tamamlanan listesine ekleyerek sonraki taramadan çıkarır,
+    - daha önce konumu kaydedilmiş başka bir hedef varsa direkt ona (KAYITLI_HEDEFE_GIT),
+      yoksa son kalınan waypoint'e (ROTA_DONUS) geçirir ve her iki PID'i sıfırlar.
+    """
+    olaylar = []
+    ad = cg["aktif_hedef"]
+    ref_n, ref_e = cg["son_hedef_n"], cg["son_hedef_e"]
+    if ad is not None:
+        if inis_sonuc is not None:
+            coklu_hedef_inis_kaydet(cg, ad, inis_sonuc, simdi)
+            if isinstance(inis_sonuc.get("son_ned"), dict):
+                ref_n = inis_sonuc["son_ned"]["x"]
+                ref_e = inis_sonuc["son_ned"]["y"]
+        if ad not in cg["tamamlanan"]:
+            cg["tamamlanan"].append(ad)
+        cg["kayitli_hedefler"].pop(ad, None)
+    olaylar.append(
+        "HEDEF_TAMAMLANDI_LISTEDEN_CIKARILDI(" + str(ad) + ", "
+        + str(len(cg["tamamlanan"])) + "/" + str(len(cg["hedefler"])) + ")"
+    )
+    cg["aktif_hedef"] = None
+    cg["son_tespit_t"] = None
+    cg["son_hedef_n"] = None
+    cg["son_hedef_e"] = None
+    for h_ad in cg["hedefler"]:
+        cg["tarama_sayaclari"][h_ad] = 0
+
+    kalan_kayitlilar = [
+        (k_ad, k_veri) for k_ad, k_veri in cg["kayitli_hedefler"].items()
+        if k_ad not in cg["tamamlanan"]
+    ]
+    if kalan_kayitlilar:
+        if ref_n is not None and ref_e is not None:
+            kalan_kayitlilar.sort(key=lambda item: math.hypot(item[1]["n"] - ref_n, item[1]["e"] - ref_e))
+        sonraki_ad, sonraki_veri = kalan_kayitlilar[0]
+        cg["hedefe_git_ad"] = sonraki_ad
+        cg["hedefe_git_varis_t"] = None
+        _coklu_gecis(
+            cg, "KAYITLI_HEDEFE_GIT", simdi,
+            "KAYITLI_KONUMA_DIREKT_GIT(" + sonraki_ad + ", NED=("
+            + str(round(sonraki_veri["n"], 2)) + ", " + str(round(sonraki_veri["e"], 2)) + "), PID_SIFIRLANDI)",
+            olaylar,
+        )
+        return True, olaylar
+
+    _coklu_gecis(
+        cg, "ROTA_DONUS", simdi,
+        "ARA_INIS_KALKIS_TAMAM(PID_SIFIRLANDI, hedef=WP" + str(cg["donus_wp_indeks"] + 1) + ")",
+        olaylar,
+    )
+    return True, olaylar
 
 
 def adim_takip(dm, ctx, inis_ayar, takip_ayar, ucus_ayar, sonuc):
@@ -1307,22 +1582,43 @@ def durum_adimi_isle(dm, tespit_var, hata_px, olcum_ned, kestirim, telem, simdi,
     return True, sonuc
 
 
-def platforma_in_ve_dogrula(baglanti, inis_ayar, ucus_ayar, mav_ayar):
-    """~1 m'de ortalanmış durumdan ekstra bekleme yapmadan doğrudan LAND moduna geçer ve disarm doğrular."""
+def platforma_in_ve_dogrula(baglanti, inis_ayar, ucus_ayar, mav_ayar, ekran_guncelle=None):
+    """~1 m'de ortalanmış durumdan doğrudan LAND moduna geçer; landed_state=ON_GROUND + disarm + irtifa doğrular."""
     baslangic = time.monotonic()
-    ok, mesaj = b.mod_degistir(baglanti, inis_ayar["inis_modu"], mav_ayar)
+    ok, mesaj = b.mod_degistir(baglanti, inis_ayar["inis_modu"], mav_ayar, ekran_guncelle=ekran_guncelle)
     if not ok:
         return False, "INIS_MODU_HATASI: " + str(mesaj)
+    print("[INIS-MOD] " + str(mesaj))
 
     son_mesaj = "telemetri yok"
+    onceki_ls = None
+    poll_sn = min(mav_ayar["bekleme_poll_sn"], 0.05) if callable(ekran_guncelle) else mav_ayar["bekleme_poll_sn"]
     while time.monotonic() - baslangic < inis_ayar["inis_timeout_sn"]:
         ok, telem = b.telemetri_guncelle(baglanti, mav_ayar)
         if ok:
-            if telem["armed"] is False and telem["irtifa_m"] <= inis_ayar["inis_maks_son_irtifa_m"]:
-                return True, {"son_ned": telem["ned"], "son_irtifa_m": telem["irtifa_m"],
-                              "inis_sure_sn": time.monotonic() - baslangic}
-            son_mesaj = "armed=" + str(telem["armed"]) + ", irtifa=" + str(telem["irtifa_m"])
+            ls = telem.get("landed_state")
+            ls_adi = telem.get("landed_state_adi", b.landed_state_adi(ls))
+            if ls != onceki_ls:
+                print("[INIS-LANDED-STATE] " + ls_adi + " | armed=" + str(telem["armed"])
+                      + " | irtifa=" + str(round(telem["irtifa_m"], 2)) + " m")
+                onceki_ls = ls
+            son_mesaj = (
+                "landed_state=" + ls_adi + ", armed=" + str(telem["armed"])
+                + ", irtifa=" + str(round(telem["irtifa_m"], 2)) + " m"
+            )
+            b._ekran_tazele(ekran_guncelle, "LAND_INIS", son_mesaj)
+            landed_on_ground = (ls == b.MAV_LANDED_STATE_ON_GROUND)
+            if landed_on_ground and telem["armed"] is False and telem["irtifa_m"] <= inis_ayar["inis_maks_son_irtifa_m"]:
+                return True, {
+                    "son_ned": telem["ned"],
+                    "son_irtifa_m": telem["irtifa_m"],
+                    "inis_sure_sn": time.monotonic() - baslangic,
+                    "landed_state": ls,
+                    "landed_state_adi": ls_adi,
+                    "armed": telem["armed"],
+                }
         else:
             son_mesaj = str(telem)
-        time.sleep(mav_ayar["bekleme_poll_sn"])
+            b._ekran_tazele(ekran_guncelle, "LAND_INIS", son_mesaj)
+        time.sleep(poll_sn)
     return False, "INIS_DOGRULANAMADI_TIMEOUT(son: " + son_mesaj + ")"

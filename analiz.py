@@ -21,6 +21,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.patches import Polygon
 
+import durum_makinesi as d
 from main import ayarlari_getir
 
 
@@ -962,12 +963,112 @@ def analiz_calistir(veri, hedef_yolu, gorev_yolu):
     return basarili
 
 
+def coklu_hedef_tablosu_hesapla(kayit_yolu, sdf_yolu, sdf_zorla=False):
+    """coklu_hedef_kaydi.json + hareketli_inis.sdf üzerinden hedef başına satır metriklerini hesaplar."""
+    if not os.path.isfile(kayit_yolu):
+        return False, "COKLU_KAYIT_BULUNAMADI: " + str(kayit_yolu)
+    try:
+        with open(kayit_yolu, "r", encoding="utf-8") as dosya:
+            kayit = json.load(dosya)
+    except (OSError, ValueError) as hata:
+        return False, "COKLU_KAYIT_OKUNAMADI: " + str(hata)
+
+    ok_sdf, sdf_modeller = d.sdf_model_merkezleri_oku(sdf_yolu)
+    if not ok_sdf:
+        sdf_modeller = {}
+
+    maks_tur = kayit.get("maks_tur", 2)
+    toplam_wp = kayit.get("toplam_wp", 0)
+    satirlar = []
+    for h in kayit.get("hedefler", []):
+        inildi = bool(h.get("inildi"))
+        inis_ned = h.get("inis_ned") if inildi else None
+        sdf_model = h.get("sdf_model")
+        gercek_merkez = None
+        if not sdf_zorla and isinstance(h.get("gercek_merkez_ned"), dict):
+            gercek_merkez = h["gercek_merkez_ned"]
+        elif sdf_model and sdf_model in sdf_modeller:
+            gercek_merkez = sdf_modeller[sdf_model]
+        elif isinstance(h.get("sdf_merkez_ned"), dict):
+            gercek_merkez = h["sdf_merkez_ned"]
+
+        inis_hatasi_m = None
+        if inildi and isinstance(inis_ned, dict) and isinstance(gercek_merkez, dict):
+            inis_hatasi_m = math.hypot(inis_ned["n"] - gercek_merkez["n"], inis_ned["e"] - gercek_merkez["e"])
+        elif inildi and sayi_mi(h.get("inis_hatasi_m")):
+            inis_hatasi_m = float(h["inis_hatasi_m"])
+
+        tur = h.get("tur")
+        wp_no = h.get("wp_no")
+        sure = h.get("kilit_inis_sure_sn")
+        satirlar.append({
+            "ad": h.get("ad", ""),
+            "hedef": h.get("etiket") or h.get("ad", "-"),
+            "inildi": inildi,
+            "tur_metin": (str(tur) + "/" + str(maks_tur)) if (inildi and tur is not None) else "-",
+            "wp_metin": ("WP " + str(wp_no) + ("/" + str(toplam_wp) if toplam_wp else "")) if (inildi and wp_no is not None) else "-",
+            "kilit_inis_sure_sn": sure if (inildi and sayi_mi(sure)) else None,
+            "inis_hatasi_m": inis_hatasi_m,
+        })
+    return True, {"senaryo": kayit.get("senaryo"), "gorev_sonucu": kayit.get("gorev_sonucu"), "satirlar": satirlar}
+
+
+def coklu_hedef_tablosu_yazdir(satirlar):
+    """Çoklu hedef analizi için hedef sayısı kadar satırdan oluşan tek özet tabloyu basar."""
+    if len(satirlar) == 0:
+        return False, "TABLO_SATIRI_YOK"
+
+    basliklar = ["Hedef", "Tur", "Waypoint", "Kilit->İniş (sn)", "İniş Hatası (m)"]
+    matris = []
+    for s in satirlar:
+        sure_str = "-" if s["kilit_inis_sure_sn"] is None else ("{:.2f}".format(s["kilit_inis_sure_sn"]))
+        hata_str = "-" if s["inis_hatasi_m"] is None else ("{:.3f}".format(s["inis_hatasi_m"]))
+        matris.append([s["hedef"], s["tur_metin"], s["wp_metin"], sure_str, hata_str])
+
+    genislikler = [
+        max(len(basliklar[i]), *(len(r[i]) for r in matris))
+        for i in range(len(basliklar))
+    ]
+    ayirac = "-+-".join("-" * w for w in genislikler)
+    print(" | ".join(basliklar[i].ljust(genislikler[i]) if i == 0 else basliklar[i].rjust(genislikler[i])
+                     for i in range(len(basliklar))))
+    print(ayirac)
+    for r in matris:
+        print(" | ".join(r[i].ljust(genislikler[i]) if i == 0 else r[i].rjust(genislikler[i])
+                         for i in range(len(basliklar))))
+    return True, "TABLO_YAZILDI"
+
+
+def coklu_hedef_analiz_calistir(veri, kayit_yolu=None, sdf_yolu=None):
+    analiz_ayar = veri["analiz"]
+    hedef_kayit = kayit_yolu if kayit_yolu is not None else analiz_ayar.get("coklu_hedef_kayit_dosyasi", "coklu_hedef_kaydi.json")
+    hedef_sdf = sdf_yolu if sdf_yolu is not None else analiz_ayar.get("sdf_dosyasi", "hareketli_inis.sdf")
+    if not os.path.isfile(hedef_sdf):
+        betik_sdf = os.path.join(os.path.dirname(os.path.abspath(__file__)), hedef_sdf)
+        if os.path.isfile(betik_sdf):
+            hedef_sdf = betik_sdf
+
+    ok, sonuc = coklu_hedef_tablosu_hesapla(hedef_kayit, hedef_sdf, sdf_zorla=(sdf_yolu is not None))
+    if not ok:
+        print("[HATA] " + str(sonuc))
+        return False
+    ok_t, mesaj = coklu_hedef_tablosu_yazdir(sonuc["satirlar"])
+    if not ok_t:
+        print("[HATA] " + str(mesaj))
+        return False
+    return True
+
+
 def main():
     ayristirici = argparse.ArgumentParser(description="Yer-gerçeği görev analizi")
     ayristirici.add_argument("klasorler", nargs="*",
                              help="Karşılaştırılacak uçuş klasörleri (verilirse tek tablo basar)")
     ayristirici.add_argument("--hedef", default=None)
     ayristirici.add_argument("--gorev", default=None)
+    ayristirici.add_argument("--coklu", default=None,
+                             help="Çoklu hedef kayıt JSON dosyası (varsayılan: coklu_hedef_kaydi.json)")
+    ayristirici.add_argument("--sdf", default=None,
+                             help="Hedef merkezlerinin okunacağı SDF dosyası (varsayılan: hareketli_inis.sdf)")
     argumanlar = ayristirici.parse_args()
 
     veri = ayarlari_getir()
@@ -976,6 +1077,20 @@ def main():
             print("[HATA] Klasör listesi ile --hedef/--gorev birlikte kullanılamaz")
             return False
         return klasorleri_karsilastir(veri, argumanlar.klasorler)
+
+    varsayilan_coklu = veri["analiz"].get("coklu_hedef_kayit_dosyasi", "coklu_hedef_kaydi.json")
+    coklu_secildi = (
+        argumanlar.coklu is not None
+        or argumanlar.sdf is not None
+        or (
+            argumanlar.hedef is None
+            and argumanlar.gorev is None
+            and veri["tarama"].get("coklu_hedef_modu")
+            and os.path.isfile(varsayilan_coklu)
+        )
+    )
+    if coklu_secildi:
+        return coklu_hedef_analiz_calistir(veri, kayit_yolu=argumanlar.coklu, sdf_yolu=argumanlar.sdf)
 
     hedef_yolu = argumanlar.hedef if argumanlar.hedef is not None else veri["kayit"]["csv_dosyasi"]
     gorev_yolu = argumanlar.gorev if argumanlar.gorev is not None else veri["gorev_kaydi"]["csv_dosyasi"]

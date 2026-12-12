@@ -562,3 +562,25 @@ ANALİZ SONUCU: BAŞARILI
 
 - P vs PID (0.5 m/s): PID, 27.2 m mesafeden hedefe yaklaşmada daha kısa yükselme süresi (26.46 sn vs 27.37 sn) ve %0.0 aşma sağlamıştır. Alçak irtifa bandında (ucus_05_PID ve ucus_05_P 0.5 m/s alçalma ayarında çekildiği için platformun durma evresi bu banta denk gelmiştir) PID içinde biriken küçük integral terimi duruş anında geçici hafif ofset (0.375 m vs 0.093 m) oluştursa da SON_ORTALAMA geçişinde sıfırlanarak 0.019 m merkez hatasıyla iniş tamamlanmıştır.
 - Anlık Kaçış (anlik_kacis): Kademeli alçalma (1.0 m/s) ve 40.0 sn ön takip ayarıyla drone ~2.6 m irtifada 419 adım boyunca hareketli hedefi takip etmiş; t=112.035 sn anındaki 3.0 m/s ani kaçışta KAYIP_KURTARMA tetiklenip 1.52 sn içinde (t=113.558 sn) hedef yeniden yakalanmış, %0.0 aşma ve 0.019 m iniş hatasıyla görev başarıyla tamamlanmıştır.
+
+---
+
+# Mission Planner Tarama Şerit Mesafesi Hesabı
+
+Çoklu hedef tarama görevinde Mission Planner üzerinden seçilen waypoint şeritleri arasındaki mesafe, kamera görüş alanı (FOV), tarama irtifası ve örtüşme oranı kullanılarak aşağıdaki formülle hesaplanmıştır:
+
+- Tarama irtifası: h = 15.0 m
+- Kamera çözünürlüğü: 640x480, yatay FOV = 2.0 rad (~114.59°), dar eksen (dikey) FOV = 98.85°
+- Örtüşme oranı: ortusme = %30 (0.30)
+
+```text
+yer_genisligi = 2 * h * tan(FOV_dikey / 2)
+              = 2 * 15.0 * tan(98.85° / 2)
+              = 35.04 m
+
+serit_araligi = yer_genisligi * (1 - ortusme)
+              = 35.04 * (1 - 0.30)
+              = 24.53 m (~24.5 m)
+```
+
+Hesaplama sonucunda şeritler arası mesafe yaklaşık 24.5 m bulunmuş ve Mission Planner üzerinde tarama rotası (main.py içindeki ROTA noktaları) tüm tarama alanını %30 örtüşmeyle boşluk bırakmadan kapsayacak şekilde bu 24.5 m değerine göre seçilmiştir.
