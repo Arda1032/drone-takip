@@ -227,7 +227,7 @@ def en_guncel_kare_al(kamera_durumu, kamera_ayar):
 # --------------------------------------------------------------------------
 # Tespit
 # --------------------------------------------------------------------------
-def aday_degerlendir(kontur, alan, goruntu_ayar, min_alan_px, maks_alan_px):
+def aday_degerlendir(kontur, alan, goruntu_ayar, min_alan_px, maks_alan_px, hedef_kose_sayisi=_KARE_KOSE_SAYISI):
     """Tek konturu geometrik kriterlerle (dinamik alan sınırlarıyla) değerlendirir."""
     bilgi = {"gecerli": False, "neden": "", "kose_sayisi": 0, "kutu": None}
     try:
@@ -236,7 +236,7 @@ def aday_degerlendir(kontur, alan, goruntu_ayar, min_alan_px, maks_alan_px):
         kose = len(yaklasik)
         bilgi["kose_sayisi"] = kose
 
-        if kose != _KARE_KOSE_SAYISI:
+        if kose != hedef_kose_sayisi:
             if kose == _UCGEN_KOSE_SAYISI:
                 bilgi["neden"] = "UCGEN(kose=" + str(kose) + ")"
             else:
@@ -284,7 +284,57 @@ def aday_degerlendir(kontur, alan, goruntu_ayar, min_alan_px, maks_alan_px):
         return False, "ADAY_DEGERLENDIRME_HATASI: " + str(hata)
 
 
-def hedef_tespit_et(kare_bgr, goruntu_ayar, irtifa_m, kamera_ayar):
+def _maske_temizle(maske, goruntu_ayar):
+    k = goruntu_ayar["morfoloji_cekirdek_px"]
+    cekirdek = np.ones((k, k), dtype=np.uint8)
+    if goruntu_ayar["morfoloji_acma_iterasyon"] > 0:
+        maske = cv2.morphologyEx(maske, cv2.MORPH_OPEN, cekirdek,
+                                 iterations=goruntu_ayar["morfoloji_acma_iterasyon"])
+    if goruntu_ayar["morfoloji_kapama_iterasyon"] > 0:
+        maske = cv2.morphologyEx(maske, cv2.MORPH_CLOSE, cekirdek,
+                                 iterations=goruntu_ayar["morfoloji_kapama_iterasyon"])
+    return maske
+
+
+def _maskeden_kare_bul(maske, goruntu_ayar, dinamik_min_alan, dinamik_maks_alan, hedef_kose_sayisi=_KARE_KOSE_SAYISI):
+    try:
+        *_onceki, konturlar, _hiyerarsi = cv2.findContours(maske, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    except Exception as hata:
+        return False, "TESPIT_ISLEME_HATASI: " + str(hata)
+
+    gecerliler = []
+    reddedilenler = []
+    for kontur in konturlar:
+        alan = cv2.contourArea(kontur)
+        if alan < goruntu_ayar["ret_rapor_min_alan_px"]:
+            continue
+        momentler = cv2.moments(kontur)
+        if momentler["m00"] <= 0:
+            continue
+        merkez = (momentler["m10"] / momentler["m00"], momentler["m01"] / momentler["m00"])
+        ok, bilgi = aday_degerlendir(kontur, alan, goruntu_ayar, dinamik_min_alan, dinamik_maks_alan,
+                                     hedef_kose_sayisi=hedef_kose_sayisi)
+        if not ok:
+            return False, bilgi
+        if bilgi["gecerli"]:
+            gecerliler.append({"u": merkez[0], "v": merkez[1], "alan_px": alan,
+                               "kose_sayisi": bilgi["kose_sayisi"], "kutu": bilgi["kutu"],
+                               "skor": bilgi["skor"]})
+        else:
+            reddedilenler.append({"neden": bilgi["neden"], "merkez": merkez, "alan_px": alan,
+                                  "kose_sayisi": bilgi["kose_sayisi"], "kontur": kontur})
+    reddedilenler = reddedilenler[:goruntu_ayar["maks_reddedilen_sayisi"]]
+    if len(gecerliler) == 0:
+        return True, {"bulundu": False, "reddedilenler": reddedilenler}
+    en_iyi = max(gecerliler, key=lambda aday: aday["skor"])
+    return True, {
+        "bulundu": True, "u": en_iyi["u"], "v": en_iyi["v"], "alan_px": en_iyi["alan_px"],
+        "kose_sayisi": en_iyi["kose_sayisi"], "kutu": en_iyi["kutu"],
+        "reddedilenler": reddedilenler,
+    }
+
+
+def _alan_sinirlari_ve_hsv(kare_bgr, goruntu_ayar, irtifa_m, kamera_ayar):
     if kare_bgr is None or not hasattr(kare_bgr, "shape") or kare_bgr.size == 0:
         return False, "KARE_BOS_VEYA_GECERSIZ"
     if not sayi_mi(irtifa_m):
@@ -303,58 +353,102 @@ def hedef_tespit_et(kare_bgr, goruntu_ayar, irtifa_m, kamera_ayar):
                        + ", maks=" + str(dinamik_maks_alan) + ")")
     try:
         hsv = cv2.cvtColor(kare_bgr, cv2.COLOR_BGR2HSV)
+    except Exception as hata:
+        return False, "TESPIT_ISLEME_HATASI: " + str(hata)
+    return True, {
+        "hsv": hsv, "beklenen_alan": beklenen_alan,
+        "dinamik_min_alan": dinamik_min_alan, "dinamik_maks_alan": dinamik_maks_alan,
+    }
+
+
+def hedef_tespit_et(kare_bgr, goruntu_ayar, irtifa_m, kamera_ayar):
+    ok, veri = _alan_sinirlari_ve_hsv(kare_bgr, goruntu_ayar, irtifa_m, kamera_ayar)
+    if not ok:
+        return False, veri
+    try:
+        hsv = veri["hsv"]
         maske_1 = cv2.inRange(hsv, np.array(goruntu_ayar["hsv_alt_1"], dtype=np.uint8),
                               np.array(goruntu_ayar["hsv_ust_1"], dtype=np.uint8))
         maske_2 = cv2.inRange(hsv, np.array(goruntu_ayar["hsv_alt_2"], dtype=np.uint8),
                               np.array(goruntu_ayar["hsv_ust_2"], dtype=np.uint8))
-        maske = cv2.bitwise_or(maske_1, maske_2)
-        k = goruntu_ayar["morfoloji_cekirdek_px"]
-        cekirdek = np.ones((k, k), dtype=np.uint8)
-        if goruntu_ayar["morfoloji_acma_iterasyon"] > 0:
-            maske = cv2.morphologyEx(maske, cv2.MORPH_OPEN, cekirdek,
-                                     iterations=goruntu_ayar["morfoloji_acma_iterasyon"])
-        if goruntu_ayar["morfoloji_kapama_iterasyon"] > 0:
-            maske = cv2.morphologyEx(maske, cv2.MORPH_CLOSE, cekirdek,
-                                     iterations=goruntu_ayar["morfoloji_kapama_iterasyon"])
-        *_onceki, konturlar, _hiyerarsi = cv2.findContours(maske, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        maske = _maske_temizle(cv2.bitwise_or(maske_1, maske_2), goruntu_ayar)
     except Exception as hata:
         return False, "TESPIT_ISLEME_HATASI: " + str(hata)
 
-    gecerliler = []
-    reddedilenler = []
-    for kontur in konturlar:
-        alan = cv2.contourArea(kontur)
-        if alan < goruntu_ayar["ret_rapor_min_alan_px"]:
-            continue
-        momentler = cv2.moments(kontur)
-        if momentler["m00"] <= 0:
-            continue
-        merkez = (momentler["m10"] / momentler["m00"], momentler["m01"] / momentler["m00"])
-        ok, bilgi = aday_degerlendir(kontur, alan, goruntu_ayar, dinamik_min_alan, dinamik_maks_alan)
-        if not ok:
-            return False, bilgi
-        if bilgi["gecerli"]:
-            gecerliler.append({"u": merkez[0], "v": merkez[1], "alan_px": alan,
-                               "kose_sayisi": bilgi["kose_sayisi"], "kutu": bilgi["kutu"],
-                               "skor": bilgi["skor"]})
-        else:
-            reddedilenler.append({"neden": bilgi["neden"], "merkez": merkez, "alan_px": alan,
-                                  "kose_sayisi": bilgi["kose_sayisi"], "kontur": kontur})
-    reddedilenler = reddedilenler[:goruntu_ayar["maks_reddedilen_sayisi"]]
+    ok, sonuc = _maskeden_kare_bul(maske, goruntu_ayar, veri["dinamik_min_alan"], veri["dinamik_maks_alan"])
+    if not ok:
+        return False, sonuc
+    sonuc["beklenen_alan_px"] = veri["beklenen_alan"]
+    sonuc["dinamik_min_alan_px"] = veri["dinamik_min_alan"]
+    sonuc["dinamik_maks_alan_px"] = veri["dinamik_maks_alan"]
+    return True, sonuc
 
-    if len(gecerliler) == 0:
-        return True, {
-            "bulundu": False, "reddedilenler": reddedilenler,
-            "beklenen_alan_px": beklenen_alan, "dinamik_min_alan_px": dinamik_min_alan,
-            "dinamik_maks_alan_px": dinamik_maks_alan,
-        }
-    en_iyi = max(gecerliler, key=lambda aday: aday["skor"])
+
+def _varsayilan_hedefler(goruntu_ayar):
+    return [
+        {
+            "ad": "kirmizi_kare", "etiket": "KIRMIZI KARE", "kose_sayisi": _KARE_KOSE_SAYISI,
+            "hsv_araliklari": [
+                (goruntu_ayar["hsv_alt_1"], goruntu_ayar["hsv_ust_1"]),
+                (goruntu_ayar["hsv_alt_2"], goruntu_ayar["hsv_ust_2"]),
+            ],
+            "cizim_renk_bgr": _DEBUG_RENK_KABUL_BGR,
+        },
+        {
+            "ad": "mavi_kare", "etiket": "MAVI KARE", "kose_sayisi": _KARE_KOSE_SAYISI,
+            "hsv_araliklari": [
+                (goruntu_ayar.get("mavi_hsv_alt", [100, 120, 70]), goruntu_ayar.get("mavi_hsv_ust", [135, 255, 255])),
+            ],
+            "cizim_renk_bgr": (255, 255, 0),
+        },
+    ]
+
+
+def coklu_hedef_tespit_et(kare_bgr, goruntu_ayar, irtifa_m, kamera_ayar, hedefler=None):
+    """HEDEFLER listesindeki her hedefi aynı karede tespit eder; yanlış köşe sayısını (örn. üçgenleri) reddeder."""
+    ok, veri = _alan_sinirlari_ve_hsv(kare_bgr, goruntu_ayar, irtifa_m, kamera_ayar)
+    if not ok:
+        return False, veri
+    hedef_listesi = _varsayilan_hedefler(goruntu_ayar) if hedefler is None else hedefler
+    hsv = veri["hsv"]
+    hedef_sonuclari = {}
+    tum_reddedilenler = []
+
+    for h in hedef_listesi:
+        ad = h["ad"]
+        kose_sayisi = h.get("kose_sayisi", _KARE_KOSE_SAYISI)
+        araliklar = h.get("hsv_araliklari", [])
+        if not araliklar:
+            return False, "HEDEF_HSV_BOS(" + str(ad) + ")"
+        try:
+            maske = None
+            for alt, ust in araliklar:
+                parca = cv2.inRange(hsv, np.array(alt, dtype=np.uint8), np.array(ust, dtype=np.uint8))
+                maske = parca if maske is None else cv2.bitwise_or(maske, parca)
+            maske = _maske_temizle(maske, goruntu_ayar)
+        except Exception as hata:
+            return False, "TESPIT_ISLEME_HATASI(" + str(ad) + "): " + str(hata)
+
+        ok, bulunan = _maskeden_kare_bul(
+            maske, goruntu_ayar, veri["dinamik_min_alan"], veri["dinamik_maks_alan"],
+            hedef_kose_sayisi=kose_sayisi,
+        )
+        if not ok:
+            return False, bulunan
+        bulunan["etiket"] = h.get("etiket", ad.upper())
+        bulunan["cizim_renk_bgr"] = tuple(h.get("cizim_renk_bgr", _DEBUG_RENK_KABUL_BGR))
+        hedef_sonuclari[ad] = bulunan
+        tum_reddedilenler.extend(bulunan["reddedilenler"])
+
+    reddedilenler = tum_reddedilenler[:goruntu_ayar["maks_reddedilen_sayisi"]]
     return True, {
-        "bulundu": True, "u": en_iyi["u"], "v": en_iyi["v"], "alan_px": en_iyi["alan_px"],
-        "kose_sayisi": en_iyi["kose_sayisi"], "kutu": en_iyi["kutu"],
+        "hedefler": hedef_sonuclari,
+        "kirmizi": hedef_sonuclari.get("kirmizi_kare", {"bulundu": False, "reddedilenler": []}),
+        "mavi": hedef_sonuclari.get("mavi_kare", {"bulundu": False, "reddedilenler": []}),
         "reddedilenler": reddedilenler,
-        "beklenen_alan_px": beklenen_alan, "dinamik_min_alan_px": dinamik_min_alan,
-        "dinamik_maks_alan_px": dinamik_maks_alan,
+        "beklenen_alan_px": veri["beklenen_alan"],
+        "dinamik_min_alan_px": veri["dinamik_min_alan"],
+        "dinamik_maks_alan_px": veri["dinamik_maks_alan"],
     }
 
 
@@ -422,7 +516,31 @@ def tespit_ciz(kare_bgr, tespit, goruntu_ayar):
             org = (int(ret["merkez"][0]) + _DEBUG_YAZI_OFSET_PX, int(ret["merkez"][1]) - _DEBUG_YAZI_OFSET_PX)
             cv2.putText(cizim, "RED:" + ret["neden"], org, cv2.FONT_HERSHEY_SIMPLEX,
                         _DEBUG_YAZI_OLCEGI, renk, _DEBUG_YAZI_KALINLIK_PX)
-        if tespit.get("bulundu"):
+        if "hedefler" in tespit and isinstance(tespit["hedefler"], dict):
+            for ad, hedef in tespit["hedefler"].items():
+                if isinstance(hedef, dict) and hedef.get("bulundu"):
+                    renk = tuple(hedef.get("cizim_renk_bgr", _DEBUG_RENK_KABUL_BGR))
+                    etiket = hedef.get("etiket", ad.upper())
+                    cv2.polylines(cizim, [hedef["kutu"]], True, renk, _DEBUG_CIZGI_KALINLIK_PX)
+                    cv2.drawMarker(cizim, (int(hedef["u"]), int(hedef["v"])), renk,
+                                   cv2.MARKER_TILTED_CROSS, _DEBUG_CAPRAZ_BOYUT_PX, _DEBUG_CIZGI_KALINLIK_PX)
+                    org = (int(hedef["u"]) + _DEBUG_YAZI_OFSET_PX, int(hedef["v"]) - _DEBUG_YAZI_OFSET_PX)
+                    cv2.putText(cizim, etiket, org, cv2.FONT_HERSHEY_SIMPLEX,
+                                _DEBUG_YAZI_OLCEGI, renk, _DEBUG_YAZI_KALINLIK_PX)
+        elif "kirmizi" in tespit or "mavi" in tespit:
+            for anahtar, etiket, renk in (
+                ("kirmizi", "KIRMIZI KARE", _DEBUG_RENK_KABUL_BGR),
+                ("mavi", "MAVI KARE", (255, 255, 0)),
+            ):
+                hedef = tespit.get(anahtar)
+                if isinstance(hedef, dict) and hedef.get("bulundu"):
+                    cv2.polylines(cizim, [hedef["kutu"]], True, renk, _DEBUG_CIZGI_KALINLIK_PX)
+                    cv2.drawMarker(cizim, (int(hedef["u"]), int(hedef["v"])), renk,
+                                   cv2.MARKER_TILTED_CROSS, _DEBUG_CAPRAZ_BOYUT_PX, _DEBUG_CIZGI_KALINLIK_PX)
+                    org = (int(hedef["u"]) + _DEBUG_YAZI_OFSET_PX, int(hedef["v"]) - _DEBUG_YAZI_OFSET_PX)
+                    cv2.putText(cizim, etiket, org, cv2.FONT_HERSHEY_SIMPLEX,
+                                _DEBUG_YAZI_OLCEGI, renk, _DEBUG_YAZI_KALINLIK_PX)
+        elif tespit.get("bulundu"):
             cv2.polylines(cizim, [tespit["kutu"]], True, _DEBUG_RENK_KABUL_BGR, _DEBUG_CIZGI_KALINLIK_PX)
             cv2.drawMarker(cizim, (int(tespit["u"]), int(tespit["v"])), _DEBUG_RENK_KABUL_BGR,
                            cv2.MARKER_TILTED_CROSS, _DEBUG_CAPRAZ_BOYUT_PX, _DEBUG_CIZGI_KALINLIK_PX)

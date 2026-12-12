@@ -5,8 +5,10 @@
   - Zemin: Nötr mat gri düzlem (kırmızı HSV tespiti için yüksek kontrast, sıfır görsel gürültü)
   - Gölge kapalı (shadows=false): drone gölgesinin kırmızı platform konturunu bölmesini önler.
   - Drone: iris_with_gimbal (0, 0, 0.195), yaw=90° (+Y Kuzey yönü; ArduPilot SITL standardı)
-  - Hedef Platform: 2x2m kırmızı kare, z=0.1m, static=false + kinematic=true + gravity=false
-  - Yanıltıcı: Sabit kırmızı üçgen (15, 3, 0.02), z-fighting önlenmiş yükseklik=0.02m
+  - Hedef Platform (Kırmızı Kare): 2x2m kırmızı kare (2.5, -22.5, 0.1), static=false + kinematic=true + gravity=false
+  - Mavi Kare Platform: 2x2m mavi kare (17.5, -22.5, 0.1), kırmızı kareden 15m uzakta
+  - Yanıltıcı Kırmızı Üçgen: sabit kırmızı üçgen (17.5, -7.5, 0.02), z-fighting önlenmiş yükseklik=0.02m
+  - Yanıltıcı Mavi Üçgen: sabit mavi üçgen (2.5, -7.5, 0.02), z-fighting önlenmiş yükseklik=0.02m
 -->
 <sdf version="1.9">
   <world name="hareketli_inis">
@@ -97,11 +99,10 @@
       <pose degrees="true">0 0 0.195 0 0 90</pose>
     </include>
 
-    <!-- ===================== HEDEF KARE PLATFORM ===================== -->
+    <!-- ===================== HEDEF KARE PLATFORM (KIRMIZI) ===================== -->
     <model name="hedef_kare_platform">
       <static>false</static>
-      <!-- ayarlar.json > baslangic ile birebir eşleşir -->
-      <pose>5 -5 0.1 0 0 0</pose>
+      <pose>2.5 -22.5 0.1 0 0 0</pose>
       <link name="platform_link">
         <gravity>false</gravity>
         <kinematic>true</kinematic>
@@ -147,11 +148,61 @@
       </link>
     </model>
 
+    <!-- ===================== MAVİ KARE PLATFORM ===================== -->
+    <!-- Kırmızı kareden tam 15 m uzakta; tüm tarama noktalarının içinde -->
+    <model name="mavi_kare_platform">
+      <static>false</static>
+      <pose>17.5 -22.5 0.1 0 0 0</pose>
+      <link name="platform_link">
+        <gravity>false</gravity>
+        <kinematic>true</kinematic>
+        <inertial>
+          <mass>50</mass>
+          <inertia>
+            <ixx>16.668</ixx>
+            <iyy>16.668</iyy>
+            <izz>33.334</izz>
+            <ixy>0</ixy>
+            <ixz>0</ixz>
+            <iyz>0</iyz>
+          </inertia>
+        </inertial>
+        <collision name="platform_collision">
+          <geometry>
+            <box>
+              <size>2 2 0.02</size>
+            </box>
+          </geometry>
+          <surface>
+            <friction>
+              <ode>
+                <mu>1.5</mu>
+                <mu2>1.5</mu2>
+              </ode>
+            </friction>
+          </surface>
+        </collision>
+        <visual name="platform_visual">
+          <geometry>
+            <box>
+              <size>2 2 0.02</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>0 0 1 1</ambient>
+            <diffuse>0 0 1 1</diffuse>
+            <specular>0.2 0.2 0.2 1</specular>
+            <emissive>0 0 0.6 1</emissive>
+          </material>
+        </visual>
+      </link>
+    </model>
+
     <!-- ===================== YANILTICI KIRMIZI ÜÇGEN ===================== -->
-    <!-- Platform yolundan uzak (15, 3); z=0.02 ve height=0.02 ile z-fighting önlendi -->
+    <!-- Tarama alanı içinde (17.5, -7.5); z=0.02 ve height=0.02 ile z-fighting önlendi -->
     <model name="yaniltici_kirmizi_ucgen">
       <static>true</static>
-      <pose>15 3 0.02 0 0 0</pose>
+      <pose>17.5 -7.5 0.02 0 0 0</pose>
       <link name="ucgen_link">
         <visual name="ucgen_visual">
           <geometry>
@@ -167,6 +218,31 @@
             <diffuse>1 0 0 1</diffuse>
             <specular>0.2 0.2 0.2 1</specular>
             <emissive>0.6 0 0 1</emissive>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- ===================== YANILTICI MAVİ ÜÇGEN ===================== -->
+    <!-- Tarama alanı içinde (2.5, -7.5); z=0.02 ve height=0.02 ile z-fighting önlendi -->
+    <model name="yaniltici_mavi_ucgen">
+      <static>true</static>
+      <pose>2.5 -7.5 0.02 0 0 0</pose>
+      <link name="ucgen_link">
+        <visual name="ucgen_visual">
+          <geometry>
+            <polyline>
+              <point>-1.0 -0.577</point>
+              <point>1.0 -0.577</point>
+              <point>0.0 1.155</point>
+              <height>0.02</height>
+            </polyline>
+          </geometry>
+          <material>
+            <ambient>0 0 1 1</ambient>
+            <diffuse>0 0 1 1</diffuse>
+            <specular>0.2 0.2 0.2 1</specular>
+            <emissive>0 0 0.6 1</emissive>
           </material>
         </visual>
       </link>
